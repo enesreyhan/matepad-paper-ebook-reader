@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/eink_white"
+    android:orientation="vertical">
+
+    <!-- Top Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp">
+
+        <ImageButton
+            android:id="@+id/btnDriveBack"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@null"
+            android:contentDescription="Geri"
+            android:padding="10dp"
+            android:src="@drawable/ic_back" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:fontFamily="serif"
+            android:text="Google Drive"
+            android:textColor="@color/eink_black"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnDriveSignOut"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_eink_chip_unselected"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:text="Çıkış Yap"
+            android:textColor="@color/eink_black"
+            android:textSize="13sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/eink_black" />
+
+    <!-- Direct Shared Link Bar (works without OAuth) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/eink_off_white"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="12dp">
+
+        <EditText
+            android:id="@+id/editDirectLink"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_eink_chip_unselected"
+            android:hint="Paylaşılan Drive linki veya dosya ID…"
+            android:inputType="textUri"
+            android:maxLines="1"
+            android:paddingHorizontal="12dp"
+            android:textColor="@color/eink_black"
+            android:textColorHint="@color/eink_muted"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/btnDownloadLink"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_eink_chip_selected"
+            android:gravity="center"
+            android:paddingHorizontal="16dp"
+            android:text="Linkten İndir"
+            android:textColor="@color/eink_white"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/eink_light_gray" />
+
+    <!-- Auth Setup Container -->
+    <ScrollView
+        android:id="@+id/authContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:overScrollMode="never">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="20dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="serif"
+                android:text="Google Drive Hesabını Bağla"
+                android:textColor="@color/eink_black"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="MatePad Paper'da Google Play Servisleri olmadığı için doğrudan OAuth 2.0 kullanıyoruz. Google Cloud Console'da (APIs &amp; Services &gt; Credentials) bir 'Desktop app' OAuth Client ID oluşturup aşağıya girin (tek seferlik):"
+                android:textColor="@color/eink_muted"
+                android:textSize="14sp" />
+
+            <EditText
+                android:id="@+id/editClientId"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/bg_eink_chip_unselected"
+                android:hint="OAuth Client ID (....apps.googleusercontent.com)"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingHorizontal="12dp"
+                android:textColor="@color/eink_black"
+                android:textColorHint="@color/eink_muted"
+                android:textSize="14sp" />
+
+            <EditText
+                android:id="@+id/editClientSecret"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_eink_chip_unselected"
+                android:hint="Client Secret (isteğe bağlı / Desktop app için)"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingHorizontal="12dp"
+                android:textColor="@color/eink_black"
+                android:textColorHint="@color/eink_muted"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/btnDriveSignIn"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/bg_eink_chip_selected"
+                android:gravity="center"
+                android:text="Tarayıcı ile Google'a Giriş Yap"
+                android:textColor="@color/eink_white"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/txtAuthStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:textColor="@color/eink_muted"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- Signed-in File Browser Container -->
+    <LinearLayout
+        android:id="@+id/browserContainer"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="12dp">
+
+            <EditText
+                android:id="@+id/editDriveSearch"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_eink_chip_unselected"
+                android:hint="Drive'daki e-kitaplarda ara…"
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingHorizontal="12dp"
+                android:textColor="@color/eink_black"
+                android:textColorHint="@color/eink_muted"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/btnDriveRefresh"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_eink_chip_unselected"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="Yenile"
+                android:textColor="@color/eink_black"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/txtDriveStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp"
+            android:paddingBottom="6dp"
+            android:textColor="@color/eink_muted"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/driveRecyclerView"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:overScrollMode="never"
+            android:paddingHorizontal="12dp" />
+    </LinearLayout>
+
+</LinearLayout>

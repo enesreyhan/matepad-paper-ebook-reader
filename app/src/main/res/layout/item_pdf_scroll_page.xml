@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/eink_white"
+    android:orientation="vertical">
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <ImageView
+            android:id="@+id/scrollPdfPageImage"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:adjustViewBounds="true"
+            android:background="@color/eink_white"
+            android:scaleType="fitCenter"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <com.paperreader.kindle.ui.PdfTextSelectionOverlayView
+            android:id="@+id/scrollPdfTextOverlay"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            app:layout_constraintBottom_toBottomOf="@id/scrollPdfPageImage"
+            app:layout_constraintEnd_toEndOf="@id/scrollPdfPageImage"
+            app:layout_constraintStart_toStartOf="@id/scrollPdfPageImage"
+            app:layout_constraintTop_toTopOf="@id/scrollPdfPageImage" />
+
+        <com.paperreader.kindle.ui.PdfInkOverlayView
+            android:id="@+id/scrollPdfInkOverlay"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            app:layout_constraintBottom_toBottomOf="@id/scrollPdfPageImage"
+            app:layout_constraintEnd_toEndOf="@id/scrollPdfPageImage"
+            app:layout_constraintStart_toStartOf="@id/scrollPdfPageImage"
+            app:layout_constraintTop_toTopOf="@id/scrollPdfPageImage" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <TextView
+        android:id="@+id/scrollPdfPageLabel"
+        android:layout_width="match_parent"
+        android:layout_height="22dp"
+        android:background="@color/eink_off_white"
+        android:gravity="center"
+        android:textColor="@color/eink_muted"
+        android:textSize="11sp" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/eink_border" />
+</LinearLayout>

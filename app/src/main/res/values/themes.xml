@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PaperReader" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="colorPrimary">@color/eink_black</item>
+        <item name="colorPrimaryVariant">@color/eink_black</item>
+        <item name="colorOnPrimary">@color/eink_white</item>
+        <item name="colorSecondary">@color/eink_dark_gray</item>
+        <item name="colorOnSecondary">@color/eink_white</item>
+        <item name="android:windowBackground">@color/eink_white</item>
+        <item name="android:statusBarColor">@color/eink_white</item>
+        <item name="android:navigationBarColor">@color/eink_white</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:textColorPrimary">@color/eink_black</item>
+        <item name="android:textColorSecondary">@color/eink_muted</item>
+        <item name="android:windowAnimationStyle">@style/NoAnimationWindow</item>
+    </style>
+
+    <style name="Theme.PaperReader.Fullscreen" parent="Theme.PaperReader">
+        <item name="android:windowFullscreen">true</item>
+    </style>
+
+    <style name="NoAnimationWindow" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@null</item>
+        <item name="android:activityOpenExitAnimation">@null</item>
+        <item name="android:activityCloseEnterAnimation">@null</item>
+        <item name="android:activityCloseExitAnimation">@null</item>
+    </style>
+</resources>

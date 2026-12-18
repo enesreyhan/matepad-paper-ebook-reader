@@ -1,0 +1,852 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/readerRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/eink_white">
+
+    <!-- Content Area + Minimal Kindle Footer -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:id="@+id/readerContentArea"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <!-- EPUB / TXT Paginated WebView -->
+            <WebView
+                android:id="@+id/readerWebView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:overScrollMode="never"
+                android:scrollbars="none"
+                android:visibility="gone" />
+
+            <!-- PDF Page Renderer View -->
+            <ImageView
+                android:id="@+id/pdfPageImage"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/eink_white"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+
+            <!-- Finger Text Selection & Highlight Overlay for Single-Page PDF -->
+            <com.paperreader.kindle.ui.PdfTextSelectionOverlayView
+                android:id="@+id/pdfTextOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <!-- Optional M-Pencil Ink Overlay for Single-Page PDF (Finger touches pass through) -->
+            <com.paperreader.kindle.ui.PdfInkOverlayView
+                android:id="@+id/pdfInkOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <!-- Continuous Vertical Scroll PDF RecyclerView -->
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/pdfScrollRecyclerView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/eink_white"
+                android:overScrollMode="never"
+                android:visibility="gone" />
+
+            <!-- Kindle Page Flip Return Pill -->
+            <TextView
+                android:id="@+id/btnPageFlipReturn"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginBottom="14dp"
+                android:background="@drawable/bg_eink_chip_selected"
+                android:gravity="center"
+                android:paddingHorizontal="18dp"
+                android:text="↩ Kaldığım Yere Dön"
+                android:textColor="@color/eink_white"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <!-- E-Ink Full Page Refresh Flash Layer -->
+            <View
+                android:id="@+id/einkRefreshFlashView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/eink_black"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- Minimal Kindle Footer -->
+        <LinearLayout
+            android:id="@+id/kindleFooter"
+            android:layout_width="match_parent"
+            android:layout_height="28dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="20dp">
+
+            <TextView
+                android:id="@+id/footerLeftText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Sayfa 1 / 1"
+                android:textColor="@color/eink_muted"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/footerClockText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="12dp"
+                android:text="12:00"
+                android:textColor="@color/eink_muted"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/footerRightText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="%0"
+                android:textColor="@color/eink_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- TOP STACK: TOP HUD + PDF ANNOTATION BAR -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:orientation="vertical">
+
+    <!-- TOP HUD (Toggleable) -->
+    <LinearLayout
+        android:id="@+id/topHud"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/eink_white"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="6dp">
+
+            <ImageButton
+                android:id="@+id/btnReaderBack"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@null"
+                android:contentDescription="Geri"
+                android:padding="9dp"
+                android:src="@drawable/ic_back" />
+
+            <TextView
+                android:id="@+id/hudBookTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="6dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="serif"
+                android:maxLines="1"
+                android:textColor="@color/eink_black"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnReaderSearch"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@null"
+                android:contentDescription="Kitapta Ara"
+                android:padding="7dp"
+                android:src="@drawable/ic_search" />
+
+            <ImageButton
+                android:id="@+id/btnNotebook"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@null"
+                android:contentDescription="Notlar ve İşaretler"
+                android:padding="7dp"
+                android:src="@drawable/ic_notes" />
+
+            <ImageButton
+                android:id="@+id/btnToc"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@null"
+                android:contentDescription="@string/toc_title"
+                android:padding="7dp"
+                android:src="@drawable/ic_toc" />
+
+            <TextView
+                android:id="@+id/btnToggleStylusMode"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_eink_chip_unselected"
+                android:gravity="center"
+                android:paddingHorizontal="9dp"
+                android:text="✎ Kalem"
+                android:textColor="@color/eink_black"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/btnDisplaySettings"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:fontFamily="serif"
+                android:gravity="center"
+                android:minWidth="38dp"
+                android:paddingHorizontal="6dp"
+                android:text="Aa"
+                android:textColor="@color/eink_black"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnBookmark"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@null"
+                android:contentDescription="@string/bookmarks_title"
+                android:padding="7dp"
+                android:src="@drawable/ic_bookmark_outline" />
+
+            <TextView
+                android:id="@+id/btnReaderMore"
+                android:layout_width="34dp"
+                android:layout_height="38dp"
+                android:gravity="center"
+                android:text="⋮"
+                android:textColor="@color/eink_black"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/eink_black" />
+    </LinearLayout>
+
+    <!-- OPTIONAL PDF M-PENCIL TOOLBAR (Visible only when user enables Kalem Mode on a PDF) -->
+    <LinearLayout
+        android:id="@+id/pdfStylusToolbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/eink_white"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="8dp">
+
+                <TextView
+                    android:id="@+id/btnInkPen"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:background="@drawable/bg_eink_chip_selected"
+                    android:gravity="center"
+                    android:paddingHorizontal="11dp"
+                    android:text="✎ Kalem"
+                    android:textColor="@color/eink_white"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnInkUnderline"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:paddingHorizontal="11dp"
+                    android:text="Alt Çizgi"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnInkHighlighter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:paddingHorizontal="11dp"
+                    android:text="Fosforlu"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnInkEraser"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:paddingHorizontal="11dp"
+                    android:text="Silgi"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnInkUndo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:paddingHorizontal="10dp"
+                    android:text="↶ Geri"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnInkClear"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:paddingHorizontal="10dp"
+                    android:text="Temizle"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnInkExportPdf"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:paddingHorizontal="10dp"
+                    android:text="PDF Aktar"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnInkClose"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:paddingHorizontal="10dp"
+                    android:text="✕ Kapat"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/eink_black" />
+    </LinearLayout>
+    </LinearLayout>
+
+    <!-- SELECTION HIGHLIGHT & DICTIONARY BAR -->
+    <LinearLayout
+        android:id="@+id/selectionBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="@color/eink_white"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp">
+
+            <TextView
+                android:id="@+id/btnSelShade"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_eink_chip_selected"
+                android:gravity="center"
+                android:text="Vurgula"
+                android:textColor="@color/eink_white"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSelUnderline"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="5dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_eink_chip_unselected"
+                android:gravity="center"
+                android:text="Alt Çiz"
+                android:textColor="@color/eink_black"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSelNote"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="5dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_eink_chip_unselected"
+                android:gravity="center"
+                android:text="Not"
+                android:textColor="@color/eink_black"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSelDictionary"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="5dp"
+                android:layout_weight="1.2"
+                android:background="@drawable/bg_eink_chip_unselected"
+                android:gravity="center"
+                android:text="Sözlük/Çeviri"
+                android:textColor="@color/eink_black"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSelXray"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_eink_chip_unselected"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="X-Ray"
+                android:textColor="@color/eink_black"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSelShare"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_eink_chip_unselected"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Paylaş"
+                android:textColor="@color/eink_black"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/eink_black" />
+    </LinearLayout>
+
+    <!-- BOTTOM HUD (Toggleable) -->
+    <LinearLayout
+        android:id="@+id/bottomHud"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@color/eink_white"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/eink_black" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="20dp"
+            android:paddingVertical="14dp">
+
+            <TextView
+                android:id="@+id/hudChapterTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/eink_black"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <SeekBar
+                android:id="@+id/pageSeekBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:progressTint="@color/eink_black"
+                android:thumbTint="@color/eink_black" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/hudPageInfo"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Sayfa 1 / 1"
+                    android:textColor="@color/eink_muted"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/hudPercentInfo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="%0"
+                    android:textColor="@color/eink_black"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Aa DISPLAY SETTINGS PANEL (Font, Layout, Themes, More) -->
+    <LinearLayout
+        android:id="@+id/displaySettingsPanel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@color/eink_white"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="2dp"
+            android:background="@color/eink_black" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <!-- Header + Saved Themes -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/display_settings"
+                    android:textColor="@color/eink_black"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnLoadPreset"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:paddingHorizontal="10dp"
+                    android:text="Kayıtlı Temalar"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnSavePreset"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:paddingHorizontal="10dp"
+                    android:text="+ Kaydet"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnCloseSettings"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_eink_chip_selected"
+                    android:gravity="center"
+                    android:paddingHorizontal="12dp"
+                    android:text="Kapat"
+                    android:textColor="@color/eink_white"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Font Family + Custom TTF/OTF -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnFontSerif"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_selected"
+                    android:fontFamily="serif"
+                    android:gravity="center"
+                    android:text="Serif"
+                    android:textColor="@color/eink_white"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnFontSans"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:fontFamily="sans-serif"
+                    android:gravity="center"
+                    android:text="Sans"
+                    android:textColor="@color/eink_black"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnFontMono"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:text="Mono"
+                    android:textColor="@color/eink_black"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnFontCustom"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1.2"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:paddingHorizontal="6dp"
+                    android:text="Özel Font…"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <!-- Font Size & Bold Weight -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnFontMinus"
+                    android:layout_width="42dp"
+                    android:layout_height="36dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:text="A-"
+                    android:textColor="@color/eink_black"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtFontSizeValue"
+                    android:layout_width="44dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="20"
+                    android:textColor="@color/eink_black"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnFontPlus"
+                    android:layout_width="42dp"
+                    android:layout_height="36dp"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:text="A+"
+                    android:textColor="@color/eink_black"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnFontWeight"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:text="Kalınlık: Normal"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnOrientation"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:text="Yön: Otomatik"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <!-- Layout: Line Spacing, Margins, Alignment -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnLineSpacing"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:text="Satır: Normal"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnMargins"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:text="Kenar: Orta"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnAlign"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:text="Hiza: İki Yana"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <!-- Surface Theme & More (Clock + E-Ink Page Refresh) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnThemeLight"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_selected"
+                    android:gravity="center"
+                    android:text="Beyaz"
+                    android:textColor="@color/eink_white"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnThemeWarm"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:text="Yumuşak"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnThemeDark"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:text="Koyu"
+                    android:textColor="@color/eink_black"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnPageRefreshMode"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1.3"
+                    android:background="@drawable/bg_eink_chip_unselected"
+                    android:gravity="center"
+                    android:text="Yenile: Kapalı"
+                    android:textColor="@color/eink_black"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+</FrameLayout>

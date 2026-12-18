@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/eink_white"
+    android:orientation="vertical">
+
+    <!-- Top Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp">
+
+        <ImageButton
+            android:id="@+id/btnVocabBack"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="@null"
+            android:contentDescription="Geri"
+            android:padding="9dp"
+            android:src="@drawable/ic_back" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:fontFamily="serif"
+            android:text="Kavramlar"
+            android:textColor="@color/eink_black"
+            android:textSize="19sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnFlashcards"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_eink_chip_unselected"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:text="Çalışma Kartları"
+            android:textColor="@color/eink_black"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnExportVocabDrive"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_eink_chip_selected"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:text="Drive'a Aktar"
+            android:textColor="@color/eink_white"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/eink_black" />
+
+    <!-- Filter Row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:padding="12dp">
+
+        <TextView
+            android:id="@+id/tabVocabLearning"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_eink_chip_selected"
+            android:gravity="center"
+            android:text="Öğrenilecek"
+            android:textColor="@color/eink_white"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tabVocabMastered"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_eink_chip_unselected"
+            android:gravity="center"
+            android:text="Öğrenildi"
+            android:textColor="@color/eink_black"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/tabVocabAll"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_eink_chip_unselected"
+            android:gravity="center"
+            android:text="Tümü"
+            android:textColor="@color/eink_black"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/eink_light_gray" />
+
+    <TextView
+        android:id="@+id/vocabEmptyText"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:padding="32dp"
+        android:text="Kavramlar listeniz boş.\nKitap okurken bir kelime veya kavramı seçip 'Sözlük/Çeviri' kartından buraya ekleyebilirsiniz."
+        android:textColor="@color/eink_muted"
+        android:textSize="15sp"
+        android:visibility="gone" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/vocabRecyclerView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:overScrollMode="never"
+        android:padding="12dp" />
+
+</LinearLayout>

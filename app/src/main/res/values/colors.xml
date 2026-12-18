@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- E-Ink High-Contrast Palette (MatePad Paper) -->
+    <color name="eink_white">#FFFFFF</color>
+    <color name="eink_off_white">#F7F7F7</color>
+    <color name="eink_light_gray">#E5E5E5</color>
+    <color name="eink_border">#CCCCCC</color>
+    <color name="eink_muted">#666666</color>
+    <color name="eink_dark_gray">#2B2B2B</color>
+    <color name="eink_black">#000000</color>
+</resources>

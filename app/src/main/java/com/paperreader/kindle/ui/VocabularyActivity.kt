@@ -1,0 +1,342 @@
+package com.paperreader.kindle.ui
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.paperreader.kindle.R
+import com.paperreader.kindle.data.LibraryDatabase
+import com.paperreader.kindle.databinding.ActivityVocabularyBinding
+import com.paperreader.kindle.drive.DriveApiClient
+import com.paperreader.kindle.drive.DriveAuthManager
+import com.paperreader.kindle.drive.DriveFolder
+import com.paperreader.kindle.model.VocabularyEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class VocabularyActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityVocabularyBinding
+    private lateinit var db: LibraryDatabase
+    private lateinit var auth: DriveAuthManager
+    private lateinit var adapter: VocabAdapter
+
+    private var allEntries: List<VocabularyEntry> = emptyList()
+    private var filterMode = 0 // 0 = Learning, 1 = Mastered, 2 = All
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityVocabularyBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        db = LibraryDatabase(this)
+        auth = DriveAuthManager(this)
+
+        adapter = VocabAdapter(
+            onToggleMastered = { entry ->
+                db.setVocabularyMastered(entry.id, !entry.mastered)
+                reload()
+            },
+            onDelete = { entry ->
+                db.deleteVocabulary(entry.id)
+                reload()
+            }
+        )
+        binding.vocabRecyclerView.layoutManager = LinearLayoutManager(this)
+        binding.vocabRecyclerView.adapter = adapter
+        binding.vocabRecyclerView.itemAnimator = null
+
+        binding.btnVocabBack.setOnClickListener { finish() }
+        binding.tabVocabLearning.setOnClickListener { setFilter(0) }
+        binding.tabVocabMastered.setOnClickListener { setFilter(1) }
+        binding.tabVocabAll.setOnClickListener { setFilter(2) }
+        binding.btnFlashcards.setOnClickListener { startFlashcards() }
+        binding.btnExportVocabDrive.setOnClickListener { startDriveExportFlow() }
+
+        reload()
+    }
+
+    private fun setFilter(mode: Int) {
+        filterMode = mode
+        val tabs = listOf(binding.tabVocabLearning, binding.tabVocabMastered, binding.tabVocabAll)
+        tabs.forEachIndexed { idx, tv ->
+            val sel = idx == mode
+            tv.setBackgroundResource(if (sel) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected)
+            tv.setTextColor(ContextCompat.getColor(this, if (sel) R.color.eink_white else R.color.eink_black))
+        }
+        applyFilter()
+    }
+
+    private fun reload() {
+        allEntries = db.getAllVocabulary()
+        applyFilter()
+    }
+
+    private fun applyFilter() {
+        val list = when (filterMode) {
+            0 -> allEntries.filter { !it.mastered }
+            1 -> allEntries.filter { it.mastered }
+            else -> allEntries
+        }
+        adapter.submitList(list)
+        binding.vocabEmptyText.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        binding.vocabRecyclerView.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun startDriveExportFlow() {
+        if (allEntries.isEmpty()) {
+            Toast.makeText(this, "Aktarılacak kavram yok", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!auth.isSignedIn() || !auth.hasDriveWriteScope()) {
+            AlertDialog.Builder(this)
+                .setTitle("Google Drive İzni Gerekli")
+                .setMessage("Kavramları Google Drive klasörüne yüklemek için Drive hesabınıza yazma izniyle giriş yapmalısınız.")
+                .setPositiveButton("Drive'a Git") { _, _ ->
+                    if (!auth.hasDriveWriteScope()) auth.signOut()
+                    startActivity(Intent(this, DriveActivity::class.java))
+                }
+                .setNegativeButton("İptal", null)
+                .show()
+            return
+        }
+        openDriveFolderPicker(listOf(DriveFolder("root", "Drive Ana Klasör")))
+    }
+
+    private fun openDriveFolderPicker(pathStack: List<DriveFolder>) {
+        val currentFolder = pathStack.last()
+        Toast.makeText(this, "${currentFolder.name} yükleniyor…", Toast.LENGTH_SHORT).show()
+
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                try {
+                    val token = auth.getValidAccessToken()
+                        ?: throw IllegalStateException("Oturum geçersiz, tekrar giriş yapın.")
+                    Result.success(DriveApiClient.listFolders(token, currentFolder.id))
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+            if (res.isFailure) {
+                Toast.makeText(
+                    this@VocabularyActivity,
+                    res.exceptionOrNull()?.message ?: "Klasörler alınamadı",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
+
+            val subfolders = res.getOrNull().orEmpty()
+            val items = mutableListOf<String>()
+            if (pathStack.size > 1) items.add("⬆ Üst Klasör")
+            subfolders.forEach { items.add("📁 ${it.name}") }
+
+            val titlePath = pathStack.joinToString(" > ") { it.name }
+            AlertDialog.Builder(this@VocabularyActivity)
+                .setTitle("Klasör Seç: $titlePath")
+                .setItems(items.toTypedArray()) { _, which ->
+                    val hasUp = pathStack.size > 1
+                    if (hasUp && which == 0) {
+                        openDriveFolderPicker(pathStack.dropLast(1))
+                    } else {
+                        val folderIdx = if (hasUp) which - 1 else which
+                        openDriveFolderPicker(pathStack + subfolders[folderIdx])
+                    }
+                }
+                .setPositiveButton("Bu Klasöre Yükle") { _, _ ->
+                    uploadConceptsToFolder(currentFolder)
+                }
+                .setNeutralButton("+ Yeni Klasör") { _, _ ->
+                    showCreateFolderDialog(pathStack)
+                }
+                .setNegativeButton("İptal", null)
+                .show()
+        }
+    }
+
+    private fun showCreateFolderDialog(pathStack: List<DriveFolder>) {
+        val parent = pathStack.last()
+        val input = EditText(this).apply {
+            hint = "Klasör adı (ör. Kavramlarım)"
+            setPadding(36, 24, 36, 24)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Yeni Drive Klasörü")
+            .setView(input)
+            .setPositiveButton("Oluştur") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isEmpty()) return@setPositiveButton
+                lifecycleScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        try {
+                            val token = auth.getValidAccessToken()
+                                ?: throw IllegalStateException("Oturum geçersiz")
+                            Result.success(DriveApiClient.createFolder(token, name, parent.id))
+                        } catch (e: Exception) {
+                            Result.failure(e)
+                        }
+                    }
+                    if (res.isSuccess) {
+                        openDriveFolderPicker(pathStack + res.getOrNull()!!)
+                    } else {
+                        Toast.makeText(
+                            this@VocabularyActivity,
+                            res.exceptionOrNull()?.message ?: "Klasör oluşturulamadı",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            .setNegativeButton("İptal") { _, _ -> openDriveFolderPicker(pathStack) }
+            .show()
+    }
+
+    private fun uploadConceptsToFolder(folder: DriveFolder) {
+        val targetList = when (filterMode) {
+            0 -> allEntries.filter { !it.mastered }.ifEmpty { allEntries }
+            1 -> allEntries.filter { it.mastered }.ifEmpty { allEntries }
+            else -> allEntries
+        }
+        Toast.makeText(this, "\"${folder.name}\" klasörüne yükleniyor…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                try {
+                    val token = auth.getValidAccessToken()
+                        ?: throw IllegalStateException("Oturum geçersiz")
+                    val md = DriveApiClient.formatVocabularyMarkdown(targetList)
+                    val fileName = "Kavramlar.md"
+                    DriveApiClient.uploadMarkdownFile(token, folder.id, fileName, md)
+                    Result.success("${targetList.size} kavram \"$fileName\" olarak Drive'a yüklendi!")
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+            Toast.makeText(
+                this@VocabularyActivity,
+                res.getOrNull() ?: (res.exceptionOrNull()?.message ?: "Yükleme hatası"),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun startFlashcards() {
+        val deck = allEntries.filter { !it.mastered }.ifEmpty { allEntries }
+        if (deck.isEmpty()) {
+            Toast.makeText(this, "Çalışılacak kavram yok", Toast.LENGTH_SHORT).show()
+            return
+        }
+        showFlashcardFront(deck, 0)
+    }
+
+    private fun showFlashcardFront(deck: List<VocabularyEntry>, index: Int) {
+        if (index >= deck.size) {
+            Toast.makeText(this, "Tüm kartlar tamamlandı!", Toast.LENGTH_SHORT).show()
+            reload()
+            return
+        }
+        val card = deck[index]
+        val frontMsg = buildString {
+            append(card.word)
+            if (card.contextSentence.isNotBlank() && card.contextSentence != card.word) {
+                append("\n\n\"").append(card.contextSentence).append("\"")
+            }
+            if (card.bookTitle.isNotBlank()) {
+                append("\n— ").append(card.bookTitle)
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Çalışma Kartı (${index + 1} / ${deck.size})")
+            .setMessage(frontMsg)
+            .setPositiveButton("Anlamı Göster") { _, _ ->
+                showFlashcardBack(deck, index)
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun showFlashcardBack(deck: List<VocabularyEntry>, index: Int) {
+        val card = deck[index]
+        val backMsg = buildString {
+            append(card.word).append("\n\n")
+            if (card.translation.isNotBlank()) {
+                append("Çeviri: ").append(card.translation).append("\n\n")
+            }
+            if (card.definition.isNotBlank()) {
+                append(card.definition)
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Kart (${index + 1} / ${deck.size})")
+            .setMessage(backMsg)
+            .setPositiveButton("Öğrendim") { _, _ ->
+                db.setVocabularyMastered(card.id, true)
+                showFlashcardFront(deck, index + 1)
+            }
+            .setNeutralButton("Tekrar Çalış") { _, _ ->
+                showFlashcardFront(deck, index + 1)
+            }
+            .setNegativeButton("Bitir") { _, _ -> reload() }
+            .show()
+    }
+
+    private class VocabAdapter(
+        private val onToggleMastered: (VocabularyEntry) -> Unit,
+        private val onDelete: (VocabularyEntry) -> Unit
+    ) : RecyclerView.Adapter<VocabAdapter.VH>() {
+
+        private val items = mutableListOf<VocabularyEntry>()
+
+        fun submitList(list: List<VocabularyEntry>) {
+            items.clear()
+            items.addAll(list)
+            notifyDataSetChanged()
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val v = LayoutInflater.from(parent.context).inflate(R.layout.item_vocabulary, parent, false)
+            return VH(v)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) = holder.bind(items[position])
+        override fun getItemCount(): Int = items.size
+
+        inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            private val wordText: TextView = v.findViewById(R.id.vocabWord)
+            private val bookBadge: TextView = v.findViewById(R.id.vocabBookBadge)
+            private val transText: TextView = v.findViewById(R.id.vocabTranslation)
+            private val defText: TextView = v.findViewById(R.id.vocabDefinition)
+            private val ctxText: TextView = v.findViewById(R.id.vocabContext)
+            private val btnMastered: TextView = v.findViewById(R.id.btnVocabToggleMastered)
+            private val btnDelete: TextView = v.findViewById(R.id.btnVocabDelete)
+
+            fun bind(item: VocabularyEntry) {
+                wordText.text = item.word
+                bookBadge.text = item.bookTitle
+                transText.text = item.translation
+                transText.visibility = if (item.translation.isNotBlank()) View.VISIBLE else View.GONE
+                defText.text = item.definition
+                defText.visibility = if (item.definition.isNotBlank()) View.VISIBLE else View.GONE
+                if (item.contextSentence.isNotBlank() && item.contextSentence != item.word) {
+                    ctxText.text = "\"${item.contextSentence}\""
+                    ctxText.visibility = View.VISIBLE
+                } else {
+                    ctxText.visibility = View.GONE
+                }
+                btnMastered.text = if (item.mastered) "Tekrar Öğren" else "Öğrenildi İşaretle"
+                btnMastered.setOnClickListener { onToggleMastered(item) }
+                btnDelete.setOnClickListener { onDelete(item) }
+            }
+        }
+    }
+}
