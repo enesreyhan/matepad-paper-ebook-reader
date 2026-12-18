@@ -948,6 +948,18 @@
                         android:padding="14dp">
 
                         <TextView
+                            android:id="@+id/mainRowAppLanguage"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp"
+                            android:gravity="center_vertical"
+                            android:text="Uygulama Dili: Sistem Varsayılanı"
+                            android:textColor="@color/eink_black"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/eink_light_gray" />
+
+                        <TextView
                             android:id="@+id/mainRowPageRefresh"
                             android:layout_width="match_parent"
                             android:layout_height="44dp"

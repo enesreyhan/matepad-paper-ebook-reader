@@ -1,5 +1,6 @@
 package com.paperreader.kindle.ui
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -23,6 +24,7 @@ import com.paperreader.kindle.drive.DriveFolder
 import com.paperreader.kindle.model.Book
 import com.paperreader.kindle.model.Bookmark
 import com.paperreader.kindle.model.Highlight
+import com.paperreader.kindle.util.LocaleHelper
 import com.paperreader.kindle.util.PublicStorageWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -47,10 +49,15 @@ class NotebookActivity : AppCompatActivity() {
     private var bookmarks: List<Bookmark> = emptyList()
     private var currentFilter = NbFilter.ALL
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityNotebookBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        LocaleHelper.localizeViewTree(binding.root)
 
         db = LibraryDatabase(this)
         auth = DriveAuthManager(this)
@@ -359,6 +366,7 @@ class NotebookActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_highlight, parent, false)
+            LocaleHelper.localizeViewTree(v)
             return VH(v)
         }
 
@@ -374,20 +382,23 @@ class NotebookActivity : AppCompatActivity() {
             private val btnDelete: TextView = v.findViewById(R.id.btnHlDelete)
 
             fun bind(entry: NotebookEntry) {
+                val ctx = itemView.context
                 when (entry) {
                     is NotebookEntry.HlItem -> {
                         val hl = entry.hl
-                        val chap = hl.chapterTitle.ifBlank { "Sayfa ${hl.pageIndex + 1}" }
+                        val chap = hl.chapterTitle.ifBlank {
+                            LocaleHelper.t(ctx, "Sayfa ${hl.pageIndex + 1}", "Page ${hl.pageIndex + 1}")
+                        }
                         val badge = when {
-                            hl.note.isNotBlank() -> "NOT"
-                            hl.style == Highlight.STYLE_UNDERLINE -> "ALT ÇİZGİ"
-                            else -> "VURGU"
+                            hl.note.isNotBlank() -> LocaleHelper.t(ctx, "NOT", "NOTE")
+                            hl.style == Highlight.STYLE_UNDERLINE -> LocaleHelper.t(ctx, "ALT ÇİZGİ", "UNDERLINE")
+                            else -> LocaleHelper.t(ctx, "VURGU", "HIGHLIGHT")
                         }
                         metaText.text = "[$badge] $chap"
                         quoteText.text = hl.selectedText
                         if (hl.note.isNotBlank()) {
                             noteText.visibility = View.VISIBLE
-                            noteText.text = "Not: ${hl.note}"
+                            noteText.text = LocaleHelper.t(ctx, "Not: ${hl.note}", "Note: ${hl.note}")
                         } else {
                             noteText.visibility = View.GONE
                         }
@@ -398,7 +409,11 @@ class NotebookActivity : AppCompatActivity() {
                     }
                     is NotebookEntry.BmItem -> {
                         val bm = entry.bm
-                        metaText.text = "[YER İMİ] Sayfa ${bm.pageIndex + 1}"
+                        metaText.text = LocaleHelper.t(
+                            ctx,
+                            "[YER İMİ] Sayfa ${bm.pageIndex + 1}",
+                            "[BOOKMARK] Page ${bm.pageIndex + 1}"
+                        )
                         quoteText.text = bm.label
                         noteText.visibility = View.GONE
                         btnEdit.visibility = View.GONE

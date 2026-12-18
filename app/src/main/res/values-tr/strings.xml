@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">E-Kitap Okuyucu</string>
+    <string name="nav_home">Ana Sayfa</string>
+    <string name="nav_library">Kitaplık</string>
+    <string name="continue_reading">OKUMAYA DEVAM ET</string>
+    <string name="recent_books">SON EKLENENLER</string>
+    <string name="add_book">Kitap Ekle</string>
+    <string name="scan_books">Klasörleri Tara</string>
+    <string name="search_hint">Kitaplıkta ara…</string>
+    <string name="empty_library_title">Kitaplığınız boş</string>
+    <string name="empty_library_desc">EPUB, PDF veya TXT dosyalarını cihazınızdan ekleyin ya da klasörleri tarayın.</string>
+    <string name="filter_all">Tümü</string>
+    <string name="filter_epub">EPUB</string>
+    <string name="filter_pdf">PDF</string>
+    <string name="filter_unread">Okunmamış</string>
+    <string name="filter_finished">Bitenler</string>
+    <string name="sort_recent">Son Okunan</string>
+    <string name="sort_title">Başlık (A-Z)</string>
+    <string name="sort_author">Yazar (A-Z)</string>
+    <string name="toc_title">İçindekiler</string>
+    <string name="bookmarks_title">Yer İmleri</string>
+    <string name="display_settings">Görünüm Ayarları</string>
+    <string name="permission_needed">Yerel kitapları taramak için depolama izni gerekiyor. Yine de "Kitap Ekle" ile dosya seçebilirsiniz.</string>
+    <string name="boot_accessibility_label">E-Kitap Okuyucu Açılış Servisi</string>
+    <string name="boot_accessibility_desc">Yalnızca tablet açıldığında E-Kitap Okuyucu uygulamasını otomatik başlatmak için kullanılır. Hiçbir ekran içeriğini okumaz ve arka planda pil tüketmez.</string>
+</resources>

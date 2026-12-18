@@ -1,5 +1,6 @@
 package com.paperreader.kindle.ui
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -21,6 +22,7 @@ import com.paperreader.kindle.drive.DriveApiClient
 import com.paperreader.kindle.drive.DriveAuthManager
 import com.paperreader.kindle.drive.DriveFolder
 import com.paperreader.kindle.model.VocabularyEntry
+import com.paperreader.kindle.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,10 +37,15 @@ class VocabularyActivity : AppCompatActivity() {
     private var allEntries: List<VocabularyEntry> = emptyList()
     private var filterMode = 0 // 0 = Learning, 1 = Mastered, 2 = All
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityVocabularyBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        LocaleHelper.localizeViewTree(binding.root)
 
         db = LibraryDatabase(this)
         auth = DriveAuthManager(this)
@@ -305,6 +312,7 @@ class VocabularyActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_vocabulary, parent, false)
+            LocaleHelper.localizeViewTree(v)
             return VH(v)
         }
 
@@ -333,7 +341,12 @@ class VocabularyActivity : AppCompatActivity() {
                 } else {
                     ctxText.visibility = View.GONE
                 }
-                btnMastered.text = if (item.mastered) "Tekrar Öğren" else "Öğrenildi İşaretle"
+                val ctx = itemView.context
+                btnMastered.text = if (item.mastered) {
+                    LocaleHelper.t(ctx, "Tekrar Öğren", "Study Again")
+                } else {
+                    LocaleHelper.t(ctx, "Öğrenildi İşaretle", "Mark Mastered")
+                }
                 btnMastered.setOnClickListener { onToggleMastered(item) }
                 btnDelete.setOnClickListener { onDelete(item) }
             }

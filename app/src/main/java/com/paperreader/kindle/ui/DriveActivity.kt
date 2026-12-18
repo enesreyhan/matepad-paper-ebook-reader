@@ -1,5 +1,6 @@
 package com.paperreader.kindle.ui
 
+import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -19,6 +20,7 @@ import com.paperreader.kindle.drive.DriveAuthManager
 import com.paperreader.kindle.drive.DriveFileItem
 import com.paperreader.kindle.model.BookFormat
 import com.paperreader.kindle.parser.BookImporter
+import com.paperreader.kindle.util.LocaleHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,10 +33,15 @@ class DriveActivity : AppCompatActivity() {
     private lateinit var db: LibraryDatabase
     private lateinit var adapter: DriveFileAdapter
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityDriveBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        LocaleHelper.localizeViewTree(binding.root)
 
         auth = DriveAuthManager(this)
         db = LibraryDatabase(this)
@@ -223,6 +230,7 @@ class DriveActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val view = LayoutInflater.from(parent.context).inflate(R.layout.item_drive_file, parent, false)
+            LocaleHelper.localizeViewTree(view)
             return VH(view)
         }
 

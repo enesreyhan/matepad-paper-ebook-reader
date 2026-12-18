@@ -12,6 +12,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.paperreader.kindle.R
 import com.paperreader.kindle.model.Book
+import com.paperreader.kindle.util.LocaleHelper
 import java.io.File
 
 class BookAdapter(
@@ -43,6 +44,7 @@ class BookAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): BookViewHolder {
         val layout = if (viewType == VIEW_GRID) R.layout.item_book_grid else R.layout.item_book_list
         val view = LayoutInflater.from(parent.context).inflate(layout, parent, false)
+        LocaleHelper.localizeViewTree(view)
         return BookViewHolder(view)
     }
 
@@ -68,11 +70,12 @@ class BookAdapter(
             formatBadge.text = book.format.label
 
             val pct = book.progress.toInt().coerceIn(0, 100)
+            val ctx = itemView.context
             progressBar.progress = pct
             statusText.text = when {
-                book.isFinished -> "BİTTİ"
-                book.lastReadAt == 0L && pct == 0 -> "YENİ"
-                else -> "%$pct"
+                book.isFinished -> LocaleHelper.t(ctx, "BİTTİ", "DONE")
+                book.lastReadAt == 0L && pct == 0 -> LocaleHelper.t(ctx, "YENİ", "NEW")
+                else -> if (LocaleHelper.isEnglish(ctx)) "$pct%" else "%$pct"
             }
 
             val bmp = loadCover(book.coverPath)

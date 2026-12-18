@@ -2,6 +2,7 @@ package com.paperreader.kindle.ui
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -40,6 +41,7 @@ import com.paperreader.kindle.model.ReaderSettings
 import com.paperreader.kindle.model.VocabularyEntry
 import com.paperreader.kindle.parser.BookImporter
 import com.paperreader.kindle.util.BootStartupManager
+import com.paperreader.kindle.util.LocaleHelper
 import com.paperreader.kindle.util.PublicStorageWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -100,10 +102,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
+
+    private fun tr(trText: String, enText: String): String = LocaleHelper.t(this, trText, enText)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        LocaleHelper.localizeViewTree(binding.root)
 
         db = LibraryDatabase(this)
         auth = DriveAuthManager(this)
@@ -133,8 +142,15 @@ class MainActivity : AppCompatActivity() {
         setupListeners()
         setupVocabListeners()
         setupSettingsListeners()
-        switchTab(Tab.HOME)
+        val restoredTab = savedInstanceState?.getString("active_tab")
+            ?.let { runCatching { Tab.valueOf(it) }.getOrNull() } ?: Tab.HOME
+        switchTab(restoredTab)
         verifyPinIfRequired()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("active_tab", currentTab.name)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -160,7 +176,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshOwnerBanner() {
         val owner = ReaderSettings.getOwnerInfo(this)
         if (owner.isNotBlank()) {
-            binding.txtOwnerInfoBanner.text = "Cihaz Sahibi: $owner"
+            binding.txtOwnerInfoBanner.text = tr("Cihaz Sahibi: $owner", "Device Owner: $owner")
             binding.txtOwnerInfoBanner.visibility = View.VISIBLE
         } else {
             binding.txtOwnerInfoBanner.visibility = View.GONE
@@ -317,11 +333,11 @@ class MainActivity : AppCompatActivity() {
             applyLibraryFilters()
         }
 
-        binding.btnGridColumns.text = "${computeGridSpanCount()}'lü"
+        binding.btnGridColumns.text = tr("${computeGridSpanCount()}'lü", "${computeGridSpanCount()}-Col")
         binding.btnGridColumns.setOnClickListener {
             val nextCols = if (computeGridSpanCount() == 3) 4 else 3
             ReaderSettings.setLibraryGridColumns(this, nextCols)
-            binding.btnGridColumns.text = "${nextCols}'lü"
+            binding.btnGridColumns.text = tr("${nextCols}'lü", "${nextCols}-Col")
             if (!isGridMode) {
                 isGridMode = true
                 libraryAdapter.isGridMode = true
@@ -554,6 +570,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.mainRowAppLanguage.setOnClickListener {
+            showLanguagePickerDialog()
+        }
+
         binding.mainRowPageRefresh.setOnClickListener {
             val s = ReaderSettings.load(this)
             val next = when (s.pageRefreshEvery) {
@@ -614,88 +634,166 @@ class MainActivity : AppCompatActivity() {
         val isDefaultHome = BootStartupManager.isCurrentDefaultHomeApp(this)
         val isAliasEnabled = BootStartupManager.isHomeLauncherAliasEnabled(this)
         binding.mainRowHomeLauncherMode.text = when {
-            isDefaultHome -> "Kindle Ana Ekran Modu: Etkin (Açılışta 0 sn gecikmeyle doğrudan açılır)"
-            isAliasEnabled -> "Kindle Ana Ekran Modu: Seçime Hazır (Varsayılan yapmak için dokunun)"
-            else -> "Kindle Ana Ekran Modu: Kapalı (Varsayılan Ana Ekran yapmak için dokunun)"
+            isDefaultHome -> tr(
+                "Kindle Ana Ekran Modu: Etkin (Açılışta 0 sn gecikmeyle doğrudan açılır)",
+                "Kindle Home Launcher Mode: Active (Opens instantly on boot)"
+            )
+            isAliasEnabled -> tr(
+                "Kindle Ana Ekran Modu: Seçime Hazır (Varsayılan yapmak için dokunun)",
+                "Kindle Home Launcher Mode: Ready (Tap to select as Default Home)"
+            )
+            else -> tr(
+                "Kindle Ana Ekran Modu: Kapalı (Varsayılan Ana Ekran yapmak için dokunun)",
+                "Kindle Home Launcher Mode: Off (Tap to set as Default Home)"
+            )
         }
 
         val bootAuto = BootStartupManager.isAutoStartOnBootEnabled(this)
-        binding.mainRowBootAutoStart.text =
-            "Cihaz Açılışında Otomatik Başlat: ${if (bootAuto) "Açık" else "Kapalı"}"
+        binding.mainRowBootAutoStart.text = tr(
+            "Cihaz Açılışında Otomatik Başlat: ${if (bootAuto) "Açık" else "Kapalı"}",
+            "Auto-Start on Device Boot: ${if (bootAuto) "On" else "Off"}"
+        )
 
         val openLastBook = BootStartupManager.isOpenLastBookOnBootEnabled(this)
-        binding.mainRowOpenLastBookOnBoot.text =
-            "Açılışta Son Okunan Kitaptan Devam Et: ${if (openLastBook) "Açık" else "Kapalı"}"
+        binding.mainRowOpenLastBookOnBoot.text = tr(
+            "Açılışta Son Okunan Kitaptan Devam Et: ${if (openLastBook) "Açık" else "Kapalı"}",
+            "Resume Last Book on Boot: ${if (openLastBook) "On" else "Off"}"
+        )
 
         val overlayOk = BootStartupManager.hasOverlayPermission(this)
         val accessOk = BootStartupManager.isBootAccessibilityServiceEnabled(this)
-        val batteryOk = BootStartupManager.isIgnoringBatteryOptimizations(this)
         binding.mainBtnBootPermissions.text = when {
-            overlayOk && accessOk -> "✓ Kesin Açılış Servisi ve İzinler Hazır"
-            else -> "⚙ Açılışta Başlatma İzinlerini Tamamla (Dokunun)"
+            overlayOk && accessOk -> tr(
+                "✓ Kesin Açılış Servisi ve İzinler Hazır",
+                "✓ Boot Service & Permissions Ready"
+            )
+            else -> tr(
+                "⚙ Açılışta Başlatma İzinlerini Tamamla (Dokunun)",
+                "⚙ Complete Boot Auto-Start Permissions (Tap)"
+            )
         }
+
+        val langMode = LocaleHelper.getLanguageMode(this)
+        val langLabel = when (langMode) {
+            LocaleHelper.LANG_TR -> "Türkçe"
+            LocaleHelper.LANG_EN -> "English"
+            else -> tr("Sistem Varsayılanı (Türkçe)", "System Default (English)")
+        }
+        binding.mainRowAppLanguage.text = tr(
+            "Uygulama Dili (Language): $langLabel",
+            "App Language (Dil): $langLabel"
+        )
 
         val s = ReaderSettings.load(this)
         val refreshLabel = when (s.pageRefreshEvery) {
-            1 -> "Her Sayfada"
-            5 -> "Her 5 Sayfada Bir"
-            else -> "Kapalı"
+            1 -> tr("Her Sayfada", "Every Page")
+            5 -> tr("Her 5 Sayfada Bir", "Every 5 Pages")
+            else -> tr("Kapalı", "Off")
         }
-        binding.mainRowPageRefresh.text = "Tam Ekran E-Ink Yenileme (Page Refresh): $refreshLabel"
-        binding.mainRowShowClock.text = "Okurken Saati Göster: ${if (s.showClock) "Açık" else "Kapalı"}"
+        binding.mainRowPageRefresh.text = tr(
+            "Tam Ekran E-Ink Yenileme (Page Refresh): $refreshLabel",
+            "Full-Screen E-Ink Refresh: $refreshLabel"
+        )
+        binding.mainRowShowClock.text = tr(
+            "Okurken Saati Göster: ${if (s.showClock) "Açık" else "Kapalı"}",
+            "Show Clock While Reading: ${if (s.showClock) "On" else "Off"}"
+        )
         binding.mainRowPdfScrollMode.text = if (ReaderSettings.isPdfVerticalScroll(this)) {
-            "PDF Okuma Modu: Sürekli Dikey Kaydırma + Sağ/Sol Tık"
+            tr(
+                "PDF Okuma Modu: Sürekli Dikey Kaydırma + Sağ/Sol Tık",
+                "PDF Reading Mode: Continuous Scroll + Side Tap"
+            )
         } else {
-            "PDF Okuma Modu: Tek Sayfa (Kaydır / Sağ-Sol Tık)"
+            tr(
+                "PDF Okuma Modu: Tek Sayfa (Kaydır / Sağ-Sol Tık)",
+                "PDF Reading Mode: Single Page (Swipe / Side Tap)"
+            )
         }
         binding.mainRowPdfStylusDefault.text = if (ReaderSettings.isPdfStylusActive(this)) {
-            "PDF Kalem Modu (M-Pencil): Varsayılan Açık"
+            tr("PDF Kalem Modu (M-Pencil): Varsayılan Açık", "PDF Stylus Mode (M-Pencil): Default On")
         } else {
-            "PDF Kalem Modu (M-Pencil): Varsayılan Kapalı (Okurken açılabilir)"
+            tr(
+                "PDF Kalem Modu (M-Pencil): Varsayılan Kapalı (Okurken açılabilir)",
+                "PDF Stylus Mode (M-Pencil): Default Off (Can be enabled while reading)"
+            )
         }
         val themeLabel = when (s.theme) {
-            ReaderSettings.THEME_WARM -> "Yumuşak"
-            ReaderSettings.THEME_DARK -> "Koyu (Dark Mode)"
-            else -> "Beyaz"
+            ReaderSettings.THEME_WARM -> tr("Yumuşak", "Warm")
+            ReaderSettings.THEME_DARK -> tr("Koyu (Dark Mode)", "Dark Mode")
+            else -> tr("Beyaz", "Light")
         }
-        binding.mainRowDarkThemeQuick.text = "Okuma Teması: $themeLabel"
+        binding.mainRowDarkThemeQuick.text = tr("Okuma Teması: $themeLabel", "Reading Theme: $themeLabel")
 
         val pin = ReaderSettings.getAppPin(this)
         binding.mainRowPasscode.text = if (pin.isEmpty()) {
-            "Açılış Şifresi (PIN): Kapalı"
+            tr("Açılış Şifresi (PIN): Kapalı", "App Passcode (PIN): Off")
         } else {
-            "Açılış Şifresi (PIN): Etkin (Kaldırmak/Değiştirmek için dokunun)"
+            tr(
+                "Açılış Şifresi (PIN): Etkin (Kaldırmak/Değiştirmek için dokunun)",
+                "App Passcode (PIN): Active (Tap to change/remove)"
+            )
         }
 
         val owner = ReaderSettings.getOwnerInfo(this)
         binding.mainRowPersonalInfo.text = if (owner.isBlank()) {
-            "Kişisel İletişim Bilgisi (Personal Info): Girilmedi"
+            tr("Kişisel İletişim Bilgisi (Personal Info): Girilmedi", "Personal Contact Info: Not Set")
         } else {
-            "Kişisel Bilgi: $owner"
+            tr("Kişisel Bilgi: $owner", "Personal Info: $owner")
         }
 
         val booksDirSize = dirSizeBytes(File(filesDir, "books"))
         val cacheDirSize = dirSizeBytes(File(filesDir, "epub_cache"))
         val bookCount = db.getAllBooks().size
-        binding.mainTxtStorageSummary.text =
-            "Kitaplıktaki Kitap: $bookCount · İndirilen Kitaplar: ${formatSize(booksDirSize)} · EPUB Önbelleği: ${formatSize(cacheDirSize)}"
+        binding.mainTxtStorageSummary.text = tr(
+            "Kitaplıktaki Kitap: $bookCount · İndirilen Kitaplar: ${formatSize(booksDirSize)} · EPUB Önbelleği: ${formatSize(cacheDirSize)}",
+            "Books in Library: $bookCount · Downloaded Books: ${formatSize(booksDirSize)} · EPUB Cache: ${formatSize(cacheDirSize)}"
+        )
 
         val stat = StatFs(filesDir.absolutePath)
         val diag = BootStartupManager.getLastDiagnostic(this)
-        val diagLine = if (diag.isNotBlank()) "\nSon Açılış Kaydı: $diag" else ""
-        binding.mainTxtDeviceInfo.text =
+        val diagLine = if (diag.isNotBlank()) {
+            tr("\nSon Açılış Kaydı: $diag", "\nLast Boot Event: $diag")
+        } else ""
+        val appTitle = getString(R.string.app_name)
+        binding.mainTxtDeviceInfo.text = tr(
             "Cihaz: ${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT})\n" +
-            "Boş Alan: ${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · Uygulama: E-Kitap Okuyucu v1.7$diagLine"
+                "Boş Alan: ${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · Uygulama: $appTitle v1.8$diagLine",
+            "Device: ${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT})\n" +
+                "Free Space: ${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · App: $appTitle v1.8$diagLine"
+        )
+    }
+
+    private fun showLanguagePickerDialog() {
+        val currentMode = LocaleHelper.getLanguageMode(this)
+        val modes = arrayOf(LocaleHelper.LANG_SYSTEM, LocaleHelper.LANG_TR, LocaleHelper.LANG_EN)
+        val labels = arrayOf(
+            tr("Sistem Varsayılanı (System Default)", "System Default (Sistem Varsayılanı)"),
+            "Türkçe",
+            "English"
+        )
+        val checkedIdx = modes.indexOf(currentMode).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(tr("Uygulama Dili / App Language", "App Language / Uygulama Dili"))
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                dialog.dismiss()
+                val chosen = modes[which]
+                if (chosen != currentMode) {
+                    LocaleHelper.setLanguageMode(this, chosen)
+                    recreate()
+                }
+            }
+            .setNegativeButton(tr("Kapat", "Close"), null)
+            .show()
     }
 
     private fun showHuaweiCloudQuickDialog() {
         val options = arrayOf(
-            "Huawei Dosyalar & Huawei Drive Uygulamasını Aç",
-            "Huawei Bulut (Cloud) Sistem Ayarlarını Aç",
-            "Tarayıcıda Aç (cloud.huawei.com)"
+            tr("Huawei Dosyalar & Huawei Drive Uygulamasını Aç", "Open Huawei Files & Huawei Drive App"),
+            tr("Huawei Bulut (Cloud) Sistem Ayarlarını Aç", "Open Huawei Cloud System Settings"),
+            tr("Tarayıcıda Aç (cloud.huawei.com)", "Open in Browser (cloud.huawei.com)")
         )
         AlertDialog.Builder(this)
-            .setTitle("Huawei Bulut'tan Kitap İndir")
+            .setTitle(tr("Huawei Bulut'tan Kitap İndir", "Download Books from Huawei Cloud"))
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> openHuaweiFilesOrCloudApp()
@@ -703,7 +801,7 @@ class MainActivity : AppCompatActivity() {
                     2 -> openHuaweiCloudWeb()
                 }
             }
-            .setNegativeButton("Kapat", null)
+            .setNegativeButton(tr("Kapat", "Close"), null)
             .show()
     }
 
@@ -1183,7 +1281,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateCollectionButtonUi() {
         val active = selectedCollectionId != null
-        binding.btnCollectionFilter.text = if (active) "📁 $selectedCollectionName" else "Koleksiyonlar"
+        binding.btnCollectionFilter.text = if (active) "📁 $selectedCollectionName" else tr("Koleksiyonlar", "Collections")
         binding.btnCollectionFilter.setBackgroundResource(
             if (active) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected
         )
@@ -1352,7 +1450,11 @@ class MainActivity : AppCompatActivity() {
         binding.heroFormatBadge.text = heroBook.format.label
         val pct = heroBook.progress.toInt().coerceIn(0, 100)
         binding.heroProgressBar.progress = pct
-        binding.heroProgressText.text = if (heroBook.isFinished) "Tamamlandı" else "%$pct okundu"
+        binding.heroProgressText.text = if (heroBook.isFinished) {
+            tr("Tamamlandı", "Completed")
+        } else {
+            tr("%$pct okundu", "$pct% read")
+        }
 
         val coverBmp = heroBook.coverPath?.let { BitmapFactory.decodeFile(it) }
         if (coverBmp != null) {
@@ -1437,19 +1539,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showBookOptionsDialog(book: Book) {
-        val markLabel = if (book.isFinished) "Okunmadı Olarak İşaretle" else "Okundu Olarak İşaretle"
+        val markLabel = if (book.isFinished) {
+            tr("Okunmadı Olarak İşaretle", "Mark as Unread")
+        } else {
+            tr("Okundu Olarak İşaretle", "Mark as Finished")
+        }
         val isPdf = book.format == BookFormat.PDF
-        val optionsList = mutableListOf("Kitabı Aç")
+        val optionsList = mutableListOf(tr("Kitabı Aç", "Open Book"))
         if (isPdf) {
-            optionsList.add("✎ Kalem Moduyla Aç (M-Pencil)")
+            optionsList.add(tr("✎ Kalem Moduyla Aç (M-Pencil)", "✎ Open with Stylus Mode (M-Pencil)"))
         }
         optionsList.addAll(
             listOf(
-                "Notlar ve Vurgular (Drive / Clippings)",
-                "Koleksiyonlara Ekle / Çıkar",
-                "Bu Kitap Hakkında",
+                tr("Notlar ve Vurgular (Drive / Clippings)", "Notes & Highlights (Drive / Clippings)"),
+                tr("Koleksiyonlara Ekle / Çıkar", "Add / Remove Collections"),
+                tr("Bu Kitap Hakkında", "About This Book"),
                 markLabel,
-                "Kitaplıktan Kaldır"
+                tr("Kitaplıktan Kaldır", "Remove from Library")
             )
         )
         AlertDialog.Builder(this)
@@ -1497,17 +1603,18 @@ class MainActivity : AppCompatActivity() {
         val hlCount = db.getHighlights(book.id).size
         val bmCount = db.getBookmarks(book.id).size
         val msg = buildString {
-            append("Başlık: ").append(book.title).append("\n")
-            append("Yazar: ").append(book.author).append("\n")
+            append(tr("Başlık: ", "Title: ")).append(book.title).append("\n")
+            append(tr("Yazar: ", "Author: ")).append(book.author).append("\n")
             append("Format: ").append(book.format.label).append(" ($sizeStr)\n")
-            append("Okuma İlerlemesi: %").append(book.progress.toInt()).append("\n")
-            append("Vurgu & Not Sayısı: ").append(hlCount).append("\n")
-            append("Yer İmleri: ").append(bmCount)
+            append(tr("Okuma İlerlemesi: %", "Reading Progress: ")).append(book.progress.toInt())
+                .append(if (LocaleHelper.isEnglish(this@MainActivity)) "%\n" else "\n")
+            append(tr("Vurgu & Not Sayısı: ", "Highlights & Notes: ")).append(hlCount).append("\n")
+            append(tr("Yer İmleri: ", "Bookmarks: ")).append(bmCount)
         }
         AlertDialog.Builder(this)
-            .setTitle("Bu Kitap Hakkında")
+            .setTitle(tr("Bu Kitap Hakkında", "About This Book"))
             .setMessage(msg)
-            .setPositiveButton("Tamam", null)
+            .setPositiveButton(tr("Tamam", "OK"), null)
             .show()
     }
 
@@ -1526,6 +1633,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_vocabulary, parent, false)
+            LocaleHelper.localizeViewTree(v)
             return VH(v)
         }
 
@@ -1554,7 +1662,12 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     ctxText.visibility = View.GONE
                 }
-                btnMastered.text = if (item.mastered) "Tekrar Öğren" else "Öğrenildi İşaretle"
+                val ctx = itemView.context
+                btnMastered.text = if (item.mastered) {
+                    LocaleHelper.t(ctx, "Tekrar Öğren", "Study Again")
+                } else {
+                    LocaleHelper.t(ctx, "Öğrenildi İşaretle", "Mark Mastered")
+                }
                 btnMastered.setOnClickListener { onToggleMastered(item) }
                 btnDelete.setOnClickListener { onDelete(item) }
             }

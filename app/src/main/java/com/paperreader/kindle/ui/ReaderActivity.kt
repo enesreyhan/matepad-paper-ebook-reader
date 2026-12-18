@@ -1,6 +1,7 @@
 package com.paperreader.kindle.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
@@ -53,6 +54,7 @@ import com.paperreader.kindle.parser.EpubParser
 import com.paperreader.kindle.parser.PdfAnnotationExporter
 import com.paperreader.kindle.parser.PdfTextExtractor
 import com.paperreader.kindle.parser.PdfWordBox
+import com.paperreader.kindle.util.LocaleHelper
 import com.paperreader.kindle.util.PublicStorageWriter
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import kotlinx.coroutines.Dispatchers
@@ -169,10 +171,17 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
+
+    private fun tr(trText: String, enText: String): String = LocaleHelper.t(this, trText, enText)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityReaderBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        LocaleHelper.localizeViewTree(binding.root)
 
         db = LibraryDatabase(this)
         settings = ReaderSettings.load(this)
@@ -339,7 +348,11 @@ class ReaderActivity : AppCompatActivity() {
     private fun refreshStylusUi() {
         val isPdf = book?.format == BookFormat.PDF
         binding.btnToggleStylusMode.visibility = if (isPdf) View.VISIBLE else View.GONE
-        binding.btnToggleStylusMode.text = if (isStylusModeActive) "✎ Kalem: Açık" else "✎ Kalem"
+        binding.btnToggleStylusMode.text = if (isStylusModeActive) {
+            tr("✎ Kalem: Açık", "✎ Stylus: On")
+        } else {
+            tr("✎ Kalem", "✎ Stylus")
+        }
         binding.btnToggleStylusMode.setBackgroundResource(
             if (isStylusModeActive) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected
         )
@@ -994,7 +1007,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun applyPdfDisplayMode() {
-        binding.btnDisplaySettings.text = if (isPdfScrollMode) "Sayfa" else "Kaydır"
+        binding.btnDisplaySettings.text = if (isPdfScrollMode) tr("Sayfa", "Page") else tr("Kaydır", "Scroll")
         if (isPdfScrollMode) {
             binding.pdfPageImage.visibility = View.GONE
             binding.pdfTextOverlay.visibility = View.GONE
@@ -1173,11 +1186,13 @@ class ReaderActivity : AppCompatActivity() {
         if (currentBook.format == BookFormat.PDF) {
             val total = pdfPageCount.coerceAtLeast(1)
             val pct = (((currentPageIndex + 1).toFloat() / total) * 100f).toInt().coerceIn(0, 100)
+            val pctStr = if (LocaleHelper.isEnglish(this)) "$pct%" else "%$pct"
+            val pageStr = tr("Sayfa ${currentPageIndex + 1} / $total", "Page ${currentPageIndex + 1} / $total")
             binding.hudChapterTitle.text = currentBook.title
-            binding.hudPageInfo.text = "Sayfa ${currentPageIndex + 1} / $total"
-            binding.hudPercentInfo.text = "%$pct"
-            binding.footerLeftText.text = if (footerMode == 3) "" else "Sayfa ${currentPageIndex + 1} / $total"
-            binding.footerRightText.text = if (footerMode == 3) "" else "%$pct"
+            binding.hudPageInfo.text = pageStr
+            binding.hudPercentInfo.text = pctStr
+            binding.footerLeftText.text = if (footerMode == 3) "" else pageStr
+            binding.footerRightText.text = if (footerMode == 3) "" else pctStr
             binding.pageSeekBar.max = (total - 1).coerceAtLeast(0)
             binding.pageSeekBar.progress = currentPageIndex
         } else {
@@ -1186,10 +1201,14 @@ class ReaderActivity : AppCompatActivity() {
             val chapFraction = (currentPageIndex + 1).toFloat() / currentChapterPageCount.coerceAtLeast(1)
             val overallPct = (((currentChapterIndex + chapFraction) / totalChap) * 100f)
                 .toInt().coerceIn(0, 100)
+            val pctStr = if (LocaleHelper.isEnglish(this)) "$overallPct%" else "%$overallPct"
 
             binding.hudChapterTitle.text = chapterTitle
-            binding.hudPageInfo.text = "Bölüm ${currentChapterIndex + 1}/$totalChap · Sayfa ${currentPageIndex + 1}/$currentChapterPageCount"
-            binding.hudPercentInfo.text = "%$overallPct"
+            binding.hudPageInfo.text = tr(
+                "Bölüm ${currentChapterIndex + 1}/$totalChap · Sayfa ${currentPageIndex + 1}/$currentChapterPageCount",
+                "Ch ${currentChapterIndex + 1}/$totalChap · Page ${currentPageIndex + 1}/$currentChapterPageCount"
+            )
+            binding.hudPercentInfo.text = pctStr
             binding.pageSeekBar.max = (currentChapterPageCount - 1).coerceAtLeast(0)
             binding.pageSeekBar.progress = currentPageIndex
 
@@ -1201,12 +1220,12 @@ class ReaderActivity : AppCompatActivity() {
             val bookMinsLeft = (chapMinsLeft + remainingChaps * (chapterWordCount.coerceAtLeast(400) / 210f)).roundToInt()
 
             binding.footerLeftText.text = when (footerMode) {
-                1 -> "Bölümde kalan: ~$chapMinsLeft dk"
-                2 -> "Kitapta kalan: ~$bookMinsLeft dk"
+                1 -> tr("Bölümde kalan: ~$chapMinsLeft dk", "Left in chapter: ~$chapMinsLeft min")
+                2 -> tr("Kitapta kalan: ~$bookMinsLeft dk", "Left in book: ~$bookMinsLeft min")
                 3 -> ""
                 else -> "$chapterTitle · ${currentPageIndex + 1}/$currentChapterPageCount"
             }
-            binding.footerRightText.text = if (footerMode == 3) "" else "%$overallPct"
+            binding.footerRightText.text = if (footerMode == 3) "" else pctStr
         }
     }
 
@@ -1916,40 +1935,40 @@ class ReaderActivity : AppCompatActivity() {
     private fun refreshSettingsUi() {
         binding.txtFontSizeValue.text = "${settings.fontSizeSp}"
         binding.btnFontWeight.text = when (settings.fontWeight) {
-            500 -> "Kalınlık: Orta"
-            700 -> "Kalınlık: Kalın"
-            else -> "Kalınlık: Normal"
+            500 -> tr("Kalınlık: Orta", "Weight: Medium")
+            700 -> tr("Kalınlık: Kalın", "Weight: Bold")
+            else -> tr("Kalınlık: Normal", "Weight: Regular")
         }
         binding.btnOrientation.text = when (settings.orientation) {
-            ReaderSettings.ORIENT_PORTRAIT -> "Yön: Dikey"
-            ReaderSettings.ORIENT_LANDSCAPE -> "Yön: Yatay"
-            else -> "Yön: Otomatik"
+            ReaderSettings.ORIENT_PORTRAIT -> tr("Yön: Dikey", "Orient: Portrait")
+            ReaderSettings.ORIENT_LANDSCAPE -> tr("Yön: Yatay", "Orient: Landscape")
+            else -> tr("Yön: Otomatik", "Orient: Auto")
         }
         binding.btnLineSpacing.text = when {
-            settings.lineHeight < 1.4f -> "Satır: Dar"
-            settings.lineHeight < 1.8f -> "Satır: Normal"
-            else -> "Satır: Geniş"
+            settings.lineHeight < 1.4f -> tr("Satır: Dar", "Spacing: Tight")
+            settings.lineHeight < 1.8f -> tr("Satır: Normal", "Spacing: Normal")
+            else -> tr("Satır: Geniş", "Spacing: Wide")
         }
         binding.btnMargins.text = when (settings.marginPx) {
-            16 -> "Kenar: Dar"
-            28 -> "Kenar: Orta"
-            else -> "Kenar: Geniş"
+            16 -> tr("Kenar: Dar", "Margins: Narrow")
+            28 -> tr("Kenar: Orta", "Margins: Medium")
+            else -> tr("Kenar: Geniş", "Margins: Wide")
         }
         binding.btnAlign.text = if (settings.textAlign == ReaderSettings.ALIGN_JUSTIFY) {
-            "Hiza: İki Yana"
+            tr("Hiza: İki Yana", "Align: Justify")
         } else {
-            "Hiza: Sola"
+            tr("Hiza: Sola", "Align: Left")
         }
         binding.btnPageRefreshMode.text = when (settings.pageRefreshEvery) {
-            1 -> "Yenile: Her Sayfa"
-            5 -> "Yenile: 5 Sayfa"
-            else -> "Yenile: Kapalı"
+            1 -> tr("Yenile: Her Sayfa", "Refresh: Every")
+            5 -> tr("Yenile: 5 Sayfa", "Refresh: 5 Pgs")
+            else -> tr("Yenile: Kapalı", "Refresh: Off")
         }
 
         val customLabel = if (settings.fontFamily == ReaderSettings.FONT_CUSTOM && settings.customFontPath.isNotBlank()) {
             File(settings.customFontPath).nameWithoutExtension.take(10)
         } else {
-            "Özel Font…"
+            tr("Özel Font…", "Custom Font…")
         }
         binding.btnFontCustom.text = customLabel
 
@@ -2283,7 +2302,7 @@ class ReaderActivity : AppCompatActivity() {
 
             fun bind(pageIdx: Int) {
                 boundPageIndex = pageIdx
-                pageLabel.text = "Sayfa ${pageIdx + 1} / $pdfPageCount"
+                pageLabel.text = tr("Sayfa ${pageIdx + 1} / $pdfPageCount", "Page ${pageIdx + 1} / $pdfPageCount")
                 val bmp = getOrRenderCachedBitmap(pageIdx)
                 if (bmp != null) {
                     pageImage.setImageBitmap(bmp)

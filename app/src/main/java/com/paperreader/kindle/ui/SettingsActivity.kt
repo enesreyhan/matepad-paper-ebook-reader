@@ -1,5 +1,6 @@
 package com.paperreader.kindle.ui
 
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +18,7 @@ import com.paperreader.kindle.drive.DriveApiClient
 import com.paperreader.kindle.drive.DriveAuthManager
 import com.paperreader.kindle.drive.DriveFolder
 import com.paperreader.kindle.model.ReaderSettings
+import com.paperreader.kindle.util.LocaleHelper
 import com.paperreader.kindle.util.PublicStorageWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -30,10 +32,15 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var auth: DriveAuthManager
     private lateinit var settings: ReaderSettings
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        LocaleHelper.localizeViewTree(binding.root)
 
         db = LibraryDatabase(this)
         auth = DriveAuthManager(this)
