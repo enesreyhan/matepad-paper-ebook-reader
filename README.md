@@ -12,11 +12,13 @@ Amazon Kindle arayüzünden esinlenerek **HUAWEI MatePad Paper (`HMW-W09`, Harmo
 
 | Home (English) | Kitaplık (Türkçe) | EPUB Reader & `Aa` Menu |
 | :---: | :---: | :---: |
-| ![Home Screen](docs/screenshots/01-home-en.png) | ![Library Screen](docs/screenshots/02-library-tr.png) | ![EPUB Reader](docs/screenshots/03-epub-reader.png) |
+| ![Home Screen](docs/screenshots/01-home.png) | ![Library Screen](docs/screenshots/02-library.png) | ![EPUB Reader](docs/screenshots/03-epub-reader.png) |
 
 | PDF Highlights & Optional M-Pencil Bar | Kavramlar / Concepts (Flashcards) | All Settings (English / Türkçe) |
 | :---: | :---: | :---: |
 | ![PDF Reader & Stylus](docs/screenshots/04-pdf-stylus.png) | ![Concepts Screen](docs/screenshots/05-concepts-tr.png) | ![Settings Screen](docs/screenshots/06-settings-en.png) |
+
+*Sample books and cover illustrations shown in screenshots are public-domain classics from Project Gutenberg.*
 
 ---
 
