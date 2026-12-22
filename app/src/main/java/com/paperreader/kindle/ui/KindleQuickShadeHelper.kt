@@ -146,7 +146,9 @@ object KindleQuickShadeHelper {
             refreshShadeUi(activity, overlayRoot)
             onDarkModeToggled(updated)
         }
+    }
 
+    fun applySavedBrightness(activity: Activity) {
         applyWindowBrightness(activity, ReaderSettings.getBrightnessLevel(activity))
     }
 

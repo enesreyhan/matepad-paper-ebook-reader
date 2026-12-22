@@ -13,8 +13,8 @@ android {
         // HarmonyOS 2.1.0 runs Android 10 (API 29) compatibility layer;
         // targetSdk 29 enables seamless legacy external storage access on MatePad Paper.
         targetSdk = 29
-        versionCode = 9
-        versionName = "1.9.0"
+        versionCode = 10
+        versionName = "1.9.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
