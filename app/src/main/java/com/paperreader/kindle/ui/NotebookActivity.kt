@@ -115,7 +115,7 @@ class NotebookActivity : AppCompatActivity() {
         )
         map.forEach { (f, tv) ->
             val sel = f == filter
-            tv.setBackgroundResource(if (sel) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected)
+            tv.setBackgroundResource(if (sel) R.drawable.bg_kindle_pill_selected else R.drawable.bg_kindle_pill_unselected)
             tv.setTextColor(ContextCompat.getColor(this, if (sel) R.color.eink_white else R.color.eink_black))
         }
         renderFiltered()

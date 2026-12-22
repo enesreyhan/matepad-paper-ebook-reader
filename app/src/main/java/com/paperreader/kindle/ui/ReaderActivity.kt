@@ -7,9 +7,15 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.pdf.PdfRenderer
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.util.LruCache
 import android.view.GestureDetector
 import android.view.KeyEvent
@@ -26,11 +32,13 @@ import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.paperreader.kindle.R
@@ -78,6 +86,7 @@ class ReaderActivity : AppCompatActivity() {
     private var book: Book? = null
     private var epubDir: File? = null
     private var chapters: List<EpubChapter> = emptyList()
+    private var chapterPlainSnippets: List<String> = emptyList()
     private var txtHtmlCache: String? = null
 
     private var currentChapterIndex = 0
@@ -89,6 +98,7 @@ class ReaderActivity : AppCompatActivity() {
 
     // Kindle Page Flip origin (chapterIndex to pageIndex)
     private var pageFlipOrigin: Pair<Int, Int>? = null
+    private var gridFlipWindowStart = 0
 
     // PDF state (rendering + selectable word coordinates)
     private var pdfPfd: ParcelFileDescriptor? = null
@@ -99,6 +109,7 @@ class ReaderActivity : AppCompatActivity() {
     private var currentPdfBitmap: Bitmap? = null
     private var isPdfScrollMode = true
     private val pdfBitmapCache = LruCache<Int, Bitmap>(6)
+    private val pdfMiniThumbCache = LruCache<Int, Bitmap>(18)
     private val pdfWordCache = LruCache<Int, List<PdfWordBox>>(24)
     private var pdfScrollAdapter: PdfScrollAdapter? = null
 
@@ -114,9 +125,15 @@ class ReaderActivity : AppCompatActivity() {
 
     private var isHudVisible = false
     private var isSettingsVisible = false
+    private var activeAaTab = AaTab.THEMES
+    private var isFontFamilySubOpen = false
+    private var isTouchscreenDisabled = false
+
     private var selectedText = ""
     private var lastNonEmptySelectedText = ""
-    private var footerMode = 0 // 0 = Page/Progress, 1 = Chapter time, 2 = Book time, 3 = Hidden
+
+    private val fontSizes = listOf(14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34)
+    private val boldWeights = listOf(400, 500, 600, 700)
 
     private val clockFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
 
@@ -165,6 +182,7 @@ class ReaderActivity : AppCompatActivity() {
                         customFontPath = imported.file.absolutePath
                     )
                 }
+                refreshFontFamilyList()
             } else {
                 Toast.makeText(this, "Lütfen geçerli bir .ttf veya .otf dosyası seçin", Toast.LENGTH_SHORT).show()
             }
@@ -189,11 +207,31 @@ class ReaderActivity : AppCompatActivity() {
         isStylusModeActive = intent.getBooleanExtra(EXTRA_FORCE_STYLUS_MODE, false) ||
             ReaderSettings.isPdfStylusActive(this)
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val quickShade = binding.root.findViewById<View>(R.id.kindleQuickShadeOverlay)
+                when {
+                    quickShade.visibility == View.VISIBLE -> quickShade.visibility = View.GONE
+                    binding.pageFlipGridOverlay.visibility == View.VISIBLE -> binding.pageFlipGridOverlay.visibility = View.GONE
+                    binding.tocSheetOverlay.visibility == View.VISIBLE -> binding.tocSheetOverlay.visibility = View.GONE
+                    binding.readerMoreDropdownOverlay.visibility == View.VISIBLE -> binding.readerMoreDropdownOverlay.visibility = View.GONE
+                    isSettingsVisible && isFontFamilySubOpen -> closeFontFamilySubPanel()
+                    isSettingsVisible -> closeDisplaySettingsPanel()
+                    isHudVisible -> toggleHud(false)
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        })
+
         applyOrientationSetting()
         setupWebView()
         setupSinglePagePdfOverlay()
         setupStylusToolbar()
         setupPdfScrollView()
+        setupKindleReaderOverlays()
         setupListeners()
         applyThemeToChrome()
         loadTargetBook()
@@ -201,8 +239,12 @@ class ReaderActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        val previous = settings
         settings = ReaderSettings.load(this)
         applyOrientationSetting()
+        applyThemeToChrome()
+        // Settings opened from the reader may have changed the page look
+        if (settings != previous) reloadActiveBookSurface()
         updateHudInfo()
     }
 
@@ -345,6 +387,11 @@ class ReaderActivity : AppCompatActivity() {
         refreshStylusUi()
     }
 
+    private fun stylePill(tv: TextView, selected: Boolean) {
+        tv.setBackgroundResource(if (selected) R.drawable.bg_kindle_pill_selected else R.drawable.bg_kindle_pill_unselected)
+        tv.setTextColor(ContextCompat.getColor(this, if (selected) R.color.eink_white else R.color.eink_black))
+    }
+
     private fun refreshStylusUi() {
         val isPdf = book?.format == BookFormat.PDF
         binding.btnToggleStylusMode.visibility = if (isPdf) View.VISIBLE else View.GONE
@@ -353,12 +400,7 @@ class ReaderActivity : AppCompatActivity() {
         } else {
             tr("✎ Kalem", "✎ Stylus")
         }
-        binding.btnToggleStylusMode.setBackgroundResource(
-            if (isStylusModeActive) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected
-        )
-        binding.btnToggleStylusMode.setTextColor(
-            ContextCompat.getColor(this, if (isStylusModeActive) R.color.eink_white else R.color.eink_black)
-        )
+        stylePill(binding.btnToggleStylusMode, isStylusModeActive)
 
         binding.pdfStylusToolbar.visibility = if (isPdf && isStylusModeActive) View.VISIBLE else View.GONE
         binding.pdfInkOverlay.stylusModeEnabled = isPdf && isStylusModeActive
@@ -371,9 +413,7 @@ class ReaderActivity : AppCompatActivity() {
             PdfInkOverlayView.ActiveTool.ERASER to binding.btnInkEraser
         )
         toolButtons.forEach { (tool, btn) ->
-            val sel = activeInkTool == tool
-            btn.setBackgroundResource(if (sel) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected)
-            btn.setTextColor(ContextCompat.getColor(this, if (sel) R.color.eink_white else R.color.eink_black))
+            stylePill(btn, activeInkTool == tool)
         }
 
         if (isPdf && isPdfScrollMode) {
@@ -381,6 +421,368 @@ class ReaderActivity : AppCompatActivity() {
                 val child = binding.pdfScrollRecyclerView.getChildAt(i)
                 val vh = binding.pdfScrollRecyclerView.getChildViewHolder(child) as? PdfScrollAdapter.PageVH
                 vh?.syncInkState(isStylusModeActive, activeInkTool)
+            }
+        }
+    }
+
+    private fun setupKindleReaderOverlays() {
+        // 1. Pull-Down Quick Actions Shade
+        val quickShade = binding.root.findViewById<View>(R.id.kindleQuickShadeOverlay)
+        KindleQuickShadeHelper.bind(
+            activity = this,
+            overlayRoot = quickShade,
+            onDarkModeToggled = { updated ->
+                settings = updated
+                refreshSettingsUi()
+                applyThemeToChrome()
+                reloadActiveBookSurface()
+            },
+            onSyncRequested = {
+                saveCurrentProgress()
+                Toast.makeText(this, tr("Okuma konumu kaydedildi", "Reading position synced"), Toast.LENGTH_SHORT).show()
+            },
+            onAllSettingsRequested = {
+                toggleHud(false)
+                startActivity(Intent(this, SettingsActivity::class.java))
+            }
+        )
+        binding.readerQuickShadeHandle.setOnClickListener {
+            toggleHud(false)
+            KindleQuickShadeHelper.show(this, quickShade)
+        }
+
+        // 2. Sharp Black-Bordered Top-Right Overflow Dropdown (⋮, Photo #10)
+        binding.readerMoreDropdownOverlay.setOnClickListener {
+            binding.readerMoreDropdownOverlay.visibility = View.GONE
+        }
+        binding.menuReaderNotes.setOnClickListener {
+            binding.readerMoreDropdownOverlay.visibility = View.GONE
+            openNotebook()
+        }
+        binding.menuReaderVocab.setOnClickListener {
+            binding.readerMoreDropdownOverlay.visibility = View.GONE
+            toggleHud(false)
+            startActivity(Intent(this, VocabularyActivity::class.java))
+        }
+        binding.menuReaderAbout.setOnClickListener {
+            binding.readerMoreDropdownOverlay.visibility = View.GONE
+            toggleHud(false)
+            showAboutBookDialog()
+        }
+        binding.menuReaderSettings.setOnClickListener {
+            binding.readerMoreDropdownOverlay.visibility = View.GONE
+            toggleHud(false)
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        binding.menuReaderScreenshot.setOnClickListener {
+            binding.readerMoreDropdownOverlay.visibility = View.GONE
+            savePageScreenshot()
+        }
+        binding.menuReaderDisableTouch.setOnClickListener {
+            binding.readerMoreDropdownOverlay.visibility = View.GONE
+            toggleHud(false)
+            isTouchscreenDisabled = true
+            binding.btnTouchLockBanner.text = tr(
+                "🔒 Dokunmatik Kilitli (Açmak için buraya dokunun)",
+                "🔒 Touchscreen Disabled (Tap here to unlock)"
+            )
+            binding.btnTouchLockBanner.visibility = View.VISIBLE
+            Toast.makeText(
+                this,
+                tr("Dokunmatik kilitlendi. Ses tuşlarıyla sayfa çevirebilirsiniz.", "Touchscreen disabled. Use volume buttons to turn pages."),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        binding.btnTouchLockBanner.setOnClickListener {
+            isTouchscreenDisabled = false
+            binding.btnTouchLockBanner.visibility = View.GONE
+            Toast.makeText(this, tr("Dokunmatik kilidi açıldı", "Touchscreen unlocked"), Toast.LENGTH_SHORT).show()
+        }
+
+        // 3. Kindle 4-Tab Aa Drawer (Themes | Font | Layout | More)
+        binding.aaTabThemes.setOnClickListener { switchAaTab(AaTab.THEMES) }
+        binding.aaTabFont.setOnClickListener { switchAaTab(AaTab.FONT) }
+        binding.aaTabLayout.setOnClickListener { switchAaTab(AaTab.LAYOUT) }
+        binding.aaTabMore.setOnClickListener { switchAaTab(AaTab.MORE) }
+
+        binding.rowOpenFontFamily.setOnClickListener { openFontFamilySubPanel() }
+        binding.btnBackFromFontFamily.setOnClickListener { closeFontFamilySubPanel() }
+
+        binding.fontFamilyRecyclerView.layoutManager = GridLayoutManager(this, 2)
+        binding.fontFamilyRecyclerView.itemAnimator = null
+
+        // Built-in Kindle Themes (Photo #9)
+        binding.themeCardCustom.setOnClickListener {
+            refreshSettingsUi()
+        }
+        binding.themeCardCompact.setOnClickListener {
+            updateSettings {
+                copy(fontFamily = ReaderSettings.FONT_SERIF, fontSizeSp = 17, fontWeight = 400, lineHeight = 1.35f, marginPx = 16, textAlign = ReaderSettings.ALIGN_JUSTIFY)
+            }
+        }
+        binding.themeCardStandard.setOnClickListener {
+            updateSettings {
+                copy(fontFamily = ReaderSettings.FONT_SERIF, fontSizeSp = 20, fontWeight = 400, lineHeight = 1.6f, marginPx = 28, textAlign = ReaderSettings.ALIGN_JUSTIFY)
+            }
+        }
+        binding.themeCardLarge.setOnClickListener {
+            updateSettings {
+                copy(fontFamily = ReaderSettings.FONT_SERIF, fontSizeSp = 26, fontWeight = 500, lineHeight = 1.75f, marginPx = 36, textAlign = ReaderSettings.ALIGN_LEFT)
+            }
+        }
+
+        // Font Bold & Size Sliders
+        binding.seekFontBold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    val w = boldWeights.getOrElse(progress) { 400 }
+                    updateSettings { copy(fontWeight = w) }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+        binding.btnBoldMinus.setOnClickListener {
+            val idx = boldWeights.indexOf(settings.fontWeight).coerceAtLeast(0)
+            if (idx > 0) updateSettings { copy(fontWeight = boldWeights[idx - 1]) }
+        }
+        binding.btnBoldPlus.setOnClickListener {
+            val idx = boldWeights.indexOf(settings.fontWeight).coerceAtLeast(0)
+            if (idx < boldWeights.lastIndex) updateSettings { copy(fontWeight = boldWeights[idx + 1]) }
+        }
+
+        binding.seekFontSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    val sz = fontSizes.getOrElse(progress) { 20 }
+                    updateSettings { copy(fontSizeSp = sz) }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+
+        // Layout Visual Boxes (Photo #7)
+        binding.boxOrientPortrait.setOnClickListener {
+            val next = if (settings.orientation == ReaderSettings.ORIENT_PORTRAIT) ReaderSettings.ORIENT_AUTO else ReaderSettings.ORIENT_PORTRAIT
+            updateSettings { copy(orientation = next) }
+            applyOrientationSetting()
+        }
+        binding.boxOrientLandscape.setOnClickListener {
+            val next = if (settings.orientation == ReaderSettings.ORIENT_LANDSCAPE) ReaderSettings.ORIENT_AUTO else ReaderSettings.ORIENT_LANDSCAPE
+            updateSettings { copy(orientation = next) }
+            applyOrientationSetting()
+        }
+        binding.boxMarginNarrow.setOnClickListener { updateSettings { copy(marginPx = 16) } }
+        binding.boxMarginMedium.setOnClickListener { updateSettings { copy(marginPx = 28) } }
+        binding.boxMarginWide.setOnClickListener { updateSettings { copy(marginPx = 44) } }
+        binding.boxAlignJustify.setOnClickListener { updateSettings { copy(textAlign = ReaderSettings.ALIGN_JUSTIFY) } }
+        binding.boxAlignLeft.setOnClickListener { updateSettings { copy(textAlign = ReaderSettings.ALIGN_LEFT) } }
+        binding.boxSpacingTight.setOnClickListener { updateSettings { copy(lineHeight = 1.35f) } }
+        binding.boxSpacingNormal.setOnClickListener { updateSettings { copy(lineHeight = 1.6f) } }
+        binding.boxSpacingWide.setOnClickListener { updateSettings { copy(lineHeight = 1.9f) } }
+
+        binding.rowPdfModeInLayout.setOnClickListener {
+            isPdfScrollMode = !isPdfScrollMode
+            ReaderSettings.setPdfVerticalScroll(this, isPdfScrollMode)
+            applyPdfDisplayMode()
+            refreshSettingsUi()
+        }
+
+        // More Tab Rows (Photos #4 & #5)
+        binding.rowAaReadingProgress.setOnClickListener {
+            val next = (settings.footerProgressMode + 1) % 4
+            updateSettings { copy(footerProgressMode = next) }
+            updateHudInfo()
+        }
+        binding.rowAaShowClock.setOnClickListener {
+            updateSettings { copy(showClock = !showClock) }
+            updateHudInfo()
+        }
+        binding.rowAaAnnotationMenu.setOnClickListener {
+            updateSettings { copy(autoAnnotationMenu = !autoAnnotationMenu) }
+        }
+        binding.rowAaSurfaceTheme.setOnClickListener {
+            val next = when (settings.theme) {
+                ReaderSettings.THEME_LIGHT -> ReaderSettings.THEME_WARM
+                ReaderSettings.THEME_WARM -> ReaderSettings.THEME_DARK
+                else -> ReaderSettings.THEME_LIGHT
+            }
+            updateSettings { copy(theme = next) }
+        }
+        binding.rowAaPageRefresh.setOnClickListener {
+            val next = when (settings.pageRefreshEvery) {
+                0 -> 5
+                5 -> 1
+                else -> 0
+            }
+            updateSettings { copy(pageRefreshEvery = next) }
+        }
+        binding.rowAaAboutBook.setOnClickListener {
+            closeDisplaySettingsPanel()
+            showAboutBookDialog()
+        }
+
+        // 4. Table of Contents ("Go To") Kindle Bottom Sheet (Photo #2)
+        val hideToc = View.OnClickListener { binding.tocSheetOverlay.visibility = View.GONE }
+        binding.tocBackdrop.setOnClickListener(hideToc)
+        binding.tocCloseChevron.setOnClickListener(hideToc)
+        binding.tocRecyclerView.layoutManager = LinearLayoutManager(this)
+        binding.tocRecyclerView.itemAnimator = null
+
+        binding.rowGoToPageOrLocation.setOnClickListener {
+            showDirectGoToPageDialog()
+        }
+        binding.pillTocContents.setOnClickListener { populateTocSheet(mode = 0) }
+        binding.pillTocBookmarks.setOnClickListener { populateTocSheet(mode = 1) }
+        binding.pillTocNotes.setOnClickListener {
+            binding.tocSheetOverlay.visibility = View.GONE
+            openNotebook()
+        }
+
+        // 5. 3x3 (9-Page) Page Flip Grid View (Photo #6)
+        binding.pageFlipGridRecyclerView.layoutManager = GridLayoutManager(this, 3)
+        binding.pageFlipGridRecyclerView.itemAnimator = null
+
+        binding.btnOpenGridPageFlip.setOnClickListener { openGridPageFlip() }
+        binding.btnCloseGridPageFlip.setOnClickListener { binding.pageFlipGridOverlay.visibility = View.GONE }
+        binding.btnGridSwitchToSingle.setOnClickListener {
+            binding.pageFlipGridOverlay.visibility = View.GONE
+            toggleHud(true)
+        }
+        binding.btnGridPrev9.setOnClickListener {
+            gridFlipWindowStart = (gridFlipWindowStart - 9).coerceAtLeast(0)
+            renderGridPageFlipCards()
+        }
+        binding.btnGridNext9.setOnClickListener {
+            val total = totalNavigableUnits()
+            if (gridFlipWindowStart + 9 < total) {
+                gridFlipWindowStart += 9
+                renderGridPageFlipCards()
+            }
+        }
+        binding.btnGridJumpStart.setOnClickListener {
+            gridFlipWindowStart = 0
+            renderGridPageFlipCards()
+        }
+        binding.btnGridJumpEnd.setOnClickListener {
+            val total = totalNavigableUnits()
+            gridFlipWindowStart = ((total - 1).coerceAtLeast(0) / 9) * 9
+            renderGridPageFlipCards()
+        }
+        binding.gridPageSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    gridFlipWindowStart = (progress / 9) * 9
+                    binding.txtGridScrubTitle.text = tr("Sayfa ${progress + 1}", "Page ${progress + 1}")
+                    renderGridPageFlipCards()
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+    }
+
+    private fun switchAaTab(tab: AaTab) {
+        activeAaTab = tab
+        isFontFamilySubOpen = false
+        binding.aaMainTabsHeader.visibility = View.VISIBLE
+        binding.aaFontFamilySubHeader.visibility = View.GONE
+        binding.aaContentFontFamilyList.visibility = View.GONE
+
+        binding.aaContentThemes.visibility = if (tab == AaTab.THEMES) View.VISIBLE else View.GONE
+        binding.aaContentFont.visibility = if (tab == AaTab.FONT) View.VISIBLE else View.GONE
+        binding.aaContentLayout.visibility = if (tab == AaTab.LAYOUT) View.VISIBLE else View.GONE
+        binding.aaContentMore.visibility = if (tab == AaTab.MORE) View.VISIBLE else View.GONE
+
+        val black = ContextCompat.getColor(this, R.color.eink_black)
+        val muted = ContextCompat.getColor(this, R.color.eink_muted)
+
+        fun styleTab(tv: TextView, line: View, active: Boolean) {
+            tv.setTextColor(if (active) black else muted)
+            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            line.visibility = if (active) View.VISIBLE else View.INVISIBLE
+        }
+        styleTab(binding.aaTabThemesText, binding.aaTabThemesLine, tab == AaTab.THEMES)
+        styleTab(binding.aaTabFontText, binding.aaTabFontLine, tab == AaTab.FONT)
+        styleTab(binding.aaTabLayoutText, binding.aaTabLayoutLine, tab == AaTab.LAYOUT)
+        styleTab(binding.aaTabMoreText, binding.aaTabMoreLine, tab == AaTab.MORE)
+    }
+
+    private fun openFontFamilySubPanel() {
+        isFontFamilySubOpen = true
+        binding.aaMainTabsHeader.visibility = View.GONE
+        binding.aaFontFamilySubHeader.visibility = View.VISIBLE
+        binding.aaContentFont.visibility = View.GONE
+        binding.aaContentFontFamilyList.visibility = View.VISIBLE
+        refreshFontFamilyList()
+    }
+
+    private fun closeFontFamilySubPanel() {
+        isFontFamilySubOpen = false
+        binding.aaFontFamilySubHeader.visibility = View.GONE
+        binding.aaContentFontFamilyList.visibility = View.GONE
+        binding.aaMainTabsHeader.visibility = View.VISIBLE
+        binding.aaContentFont.visibility = View.VISIBLE
+        refreshSettingsUi()
+    }
+
+    private fun closeDisplaySettingsPanel() {
+        isSettingsVisible = false
+        isFontFamilySubOpen = false
+        binding.displaySettingsPanel.visibility = View.GONE
+        if (isHudVisible) binding.bottomHud.visibility = View.VISIBLE
+    }
+
+    private data class FontChoice(
+        val label: String,
+        val familyKey: String,
+        val customPath: String = "",
+        val previewTypeface: Typeface = Typeface.SERIF
+    )
+
+    private fun refreshFontFamilyList() {
+        val choices = mutableListOf(
+            FontChoice("Amazon Ember", ReaderSettings.FONT_SANS, previewTypeface = Typeface.SANS_SERIF),
+            FontChoice("Baskerville", ReaderSettings.FONT_BASKERVILLE, previewTypeface = Typeface.SERIF),
+            FontChoice("Bookerly", ReaderSettings.FONT_SERIF, previewTypeface = Typeface.SERIF),
+            FontChoice("Caecilia", ReaderSettings.FONT_CAECILIA, previewTypeface = Typeface.SERIF),
+            FontChoice("Futura", ReaderSettings.FONT_FUTURA, previewTypeface = Typeface.SANS_SERIF),
+            FontChoice("Helvetica", ReaderSettings.FONT_HELVETICA, previewTypeface = Typeface.SANS_SERIF),
+            FontChoice("Palatino", ReaderSettings.FONT_PALATINO, previewTypeface = Typeface.SERIF),
+            FontChoice("OpenDyslexic", ReaderSettings.FONT_MONO, previewTypeface = Typeface.MONOSPACE)
+        )
+        CustomFontManager.listAvailableFonts(this).forEach { cf ->
+            val tf = runCatching { Typeface.createFromFile(cf.file) }.getOrDefault(Typeface.SERIF)
+            choices.add(FontChoice(cf.name, ReaderSettings.FONT_CUSTOM, cf.file.absolutePath, tf))
+        }
+
+        binding.fontFamilyRecyclerView.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                val v = LayoutInflater.from(parent.context).inflate(R.layout.item_kindle_font_radio, parent, false)
+                return object : RecyclerView.ViewHolder(v) {}
+            }
+
+            override fun getItemCount(): Int = choices.size
+
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                val item = choices[position]
+                val dot = holder.itemView.findViewById<View>(R.id.fontRadioDot)
+                val label = holder.itemView.findViewById<TextView>(R.id.fontRadioLabel)
+                val selected = if (item.familyKey == ReaderSettings.FONT_CUSTOM) {
+                    settings.fontFamily == ReaderSettings.FONT_CUSTOM && settings.customFontPath == item.customPath
+                } else {
+                    settings.fontFamily == item.familyKey
+                }
+                dot.setBackgroundResource(if (selected) R.drawable.bg_kindle_radio_on else R.drawable.bg_kindle_radio_off)
+                label.text = item.label
+                label.typeface = item.previewTypeface
+                holder.itemView.setOnClickListener {
+                    updateSettings {
+                        copy(fontFamily = item.familyKey, customFontPath = item.customPath)
+                    }
+                    notifyDataSetChanged()
+                }
             }
         }
     }
@@ -517,7 +919,9 @@ class ReaderActivity : AppCompatActivity() {
     ) {
         overlay.enableVerticalSwipePageTurn = singlePageMode
         overlay.onSelectionChanged = { text, rects ->
-            if (text.isNotBlank()) {
+            if (isTouchscreenDisabled) {
+                overlay.clearSelection(notify = false)
+            } else if (text.isNotBlank()) {
                 if (activePdfOverlay != null && activePdfOverlay !== overlay) {
                     activePdfOverlay?.clearSelection(notify = false)
                 }
@@ -527,7 +931,9 @@ class ReaderActivity : AppCompatActivity() {
                 lastValidPdfLineRects = rects
                 selectedText = text
                 lastNonEmptySelectedText = text
-                binding.selectionBar.visibility = View.VISIBLE
+                if (settings.autoAnnotationMenu) {
+                    binding.selectionBar.visibility = View.VISIBLE
+                }
             } else if (activePdfOverlay === overlay) {
                 selectedText = ""
                 selectedPdfLineRects = emptyList()
@@ -539,13 +945,15 @@ class ReaderActivity : AppCompatActivity() {
             }
         }
         overlay.onHighlightClicked = { hlId ->
-            showHighlightDetailsDialog(hlId)
+            if (!isTouchscreenDisabled) showHighlightDetailsDialog(hlId)
         }
         overlay.onEmptyTap = { x ->
             handleTap(x, binding.readerContentArea.width.coerceAtLeast(1))
         }
         overlay.onPageSwipe = { delta ->
-            if (delta > 0) nextPage() else prevPage()
+            if (!isTouchscreenDisabled) {
+                if (delta > 0) nextPage() else prevPage()
+            }
         }
         overlay.onNoTextLayerDetected = {
             Toast.makeText(
@@ -583,6 +991,7 @@ class ReaderActivity : AppCompatActivity() {
     private fun setupListeners() {
         val gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (isTouchscreenDisabled) return true
                 if (selectedText.isNotEmpty()) {
                     clearAnySelection()
                     return true
@@ -598,7 +1007,7 @@ class ReaderActivity : AppCompatActivity() {
                 velocityX: Float,
                 velocityY: Float
             ): Boolean {
-                if (selectedText.isNotEmpty() || e1 == null) return false
+                if (isTouchscreenDisabled || selectedText.isNotEmpty() || e1 == null) return false
                 val dx = e2.x - e1.x
                 val dy = e2.y - e1.y
                 if (abs(dx) > 90 && abs(dx) > abs(dy) * 1.4f) {
@@ -611,11 +1020,12 @@ class ReaderActivity : AppCompatActivity() {
 
         binding.readerWebView.setOnTouchListener { _, event ->
             gestureDetector.onTouchEvent(event)
-            false
+            isTouchscreenDisabled
         }
 
         binding.kindleFooter.setOnClickListener {
-            footerMode = (footerMode + 1) % 4
+            val next = (settings.footerProgressMode + 1) % 4
+            updateSettings { copy(footerProgressMode = next) }
             updateHudInfo()
         }
 
@@ -637,13 +1047,39 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         binding.btnReaderBack.setOnClickListener { finish() }
-        binding.btnToc.setOnClickListener { showTocAndBookmarksDialog() }
+        binding.btnToc.setOnClickListener { openKindleTocSheet() }
         binding.btnBookmark.setOnClickListener { toggleBookmark() }
         binding.btnReaderSearch.setOnClickListener { showSearchInBookDialog() }
         binding.btnNotebook.setOnClickListener { openNotebook() }
-        binding.btnReaderMore.setOnClickListener { showOverflowMenu() }
+        binding.btnReaderMore.setOnClickListener {
+            val visible = binding.readerMoreDropdownOverlay.visibility == View.VISIBLE
+            binding.readerMoreDropdownOverlay.visibility = if (visible) View.GONE else View.VISIBLE
+        }
 
-        // Selection bar listeners (Unified across EPUB, TXT, and PDF!)
+        // Bottom HUD Chapter Skip Buttons (Photo #11)
+        binding.btnHudPrevChapter.setOnClickListener {
+            if (book?.format == BookFormat.PDF) {
+                goToPdfPage((currentPageIndex - 5).coerceAtLeast(0))
+            } else if (currentChapterIndex > 0) {
+                currentPageIndex = 0
+                pendingGoToLastPage = false
+                loadEpubChapter(currentChapterIndex - 1)
+            } else {
+                currentPageIndex = 0
+                jumpToWebViewPage(0)
+            }
+        }
+        binding.btnHudNextChapter.setOnClickListener {
+            if (book?.format == BookFormat.PDF) {
+                goToPdfPage((currentPageIndex + 5).coerceAtMost((pdfPageCount - 1).coerceAtLeast(0)))
+            } else if (currentChapterIndex < chapters.lastIndex) {
+                currentPageIndex = 0
+                pendingGoToLastPage = false
+                loadEpubChapter(currentChapterIndex + 1)
+            }
+        }
+
+        // Selection bar listeners
         binding.btnSelShade.setOnClickListener {
             saveSelectionAsHighlight(Highlight.STYLE_SHADE, "", currentOrLastSelection())
         }
@@ -664,27 +1100,21 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         binding.btnDisplaySettings.setOnClickListener {
-            if (book?.format == BookFormat.PDF) {
-                clearAnySelection()
-                isPdfScrollMode = !isPdfScrollMode
-                ReaderSettings.setPdfVerticalScroll(this, isPdfScrollMode)
-                applyPdfDisplayMode()
-                Toast.makeText(
-                    this,
-                    if (isPdfScrollMode) "PDF: Sürekli Kaydırma + Sağ/Sol Dokunma"
-                    else "PDF: Tek Sayfa (Kaydır / Sağ-Sol Dokun)",
-                    Toast.LENGTH_SHORT
-                ).show()
-                return@setOnClickListener
-            }
+            clearAnySelection()
             isSettingsVisible = !isSettingsVisible
             binding.displaySettingsPanel.visibility = if (isSettingsVisible) View.VISIBLE else View.GONE
-            if (isSettingsVisible) refreshSettingsUi()
+            if (isSettingsVisible) {
+                binding.bottomHud.visibility = View.GONE
+                val defaultTab = if (book?.format == BookFormat.PDF) AaTab.LAYOUT else activeAaTab
+                switchAaTab(defaultTab)
+                refreshSettingsUi()
+            } else if (isHudVisible) {
+                binding.bottomHud.visibility = View.VISIBLE
+            }
         }
 
         binding.btnCloseSettings.setOnClickListener {
-            isSettingsVisible = false
-            binding.displaySettingsPanel.visibility = View.GONE
+            closeDisplaySettingsPanel()
         }
 
         binding.pageSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -702,24 +1132,18 @@ class ReaderActivity : AppCompatActivity() {
                     currentPageIndex = progress.coerceIn(0, (currentChapterPageCount - 1).coerceAtLeast(0))
                     jumpToWebViewPage(currentPageIndex)
                 }
-                val origin = pageFlipOrigin
-                if (origin != null && (origin.first != currentChapterIndex || origin.second != currentPageIndex)) {
-                    binding.btnPageFlipReturn.text = "↩ Kaldığım Yere Dön (Sayfa ${origin.second + 1})"
-                    binding.btnPageFlipReturn.visibility = View.VISIBLE
-                }
+                updatePageFlipReturnBadge()
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
-        // Aa Display settings controls
+        // Themes & Custom Font buttons
         binding.btnLoadPreset.setOnClickListener { showLoadPresetDialog() }
         binding.btnSavePreset.setOnClickListener { showSavePresetDialog() }
-
-        binding.btnFontSerif.setOnClickListener { updateSettings { copy(fontFamily = ReaderSettings.FONT_SERIF) } }
-        binding.btnFontSans.setOnClickListener { updateSettings { copy(fontFamily = ReaderSettings.FONT_SANS) } }
-        binding.btnFontMono.setOnClickListener { updateSettings { copy(fontFamily = ReaderSettings.FONT_MONO) } }
-        binding.btnFontCustom.setOnClickListener { showCustomFontPickerDialog() }
+        binding.btnFontCustom.setOnClickListener {
+            importFontLauncher.launch(arrayOf("*/*"))
+        }
 
         binding.btnFontMinus.setOnClickListener {
             updateSettings { copy(fontSizeSp = (fontSizeSp - 2).coerceAtLeast(14)) }
@@ -727,69 +1151,30 @@ class ReaderActivity : AppCompatActivity() {
         binding.btnFontPlus.setOnClickListener {
             updateSettings { copy(fontSizeSp = (fontSizeSp + 2).coerceAtMost(34)) }
         }
-        binding.btnFontWeight.setOnClickListener {
-            val next = when (settings.fontWeight) {
-                400 -> 500
-                500 -> 700
-                else -> 400
-            }
-            updateSettings { copy(fontWeight = next) }
-        }
-        binding.btnOrientation.setOnClickListener {
-            val next = when (settings.orientation) {
-                ReaderSettings.ORIENT_AUTO -> ReaderSettings.ORIENT_PORTRAIT
-                ReaderSettings.ORIENT_PORTRAIT -> ReaderSettings.ORIENT_LANDSCAPE
-                else -> ReaderSettings.ORIENT_AUTO
-            }
-            updateSettings { copy(orientation = next) }
-            applyOrientationSetting()
-        }
+    }
 
-        binding.btnLineSpacing.setOnClickListener {
-            val next = when {
-                settings.lineHeight < 1.4f -> 1.6f
-                settings.lineHeight < 1.8f -> 1.9f
-                else -> 1.3f
-            }
-            updateSettings { copy(lineHeight = next) }
-        }
-
-        binding.btnMargins.setOnClickListener {
-            val next = when (settings.marginPx) {
-                16 -> 28
-                28 -> 44
-                else -> 16
-            }
-            updateSettings { copy(marginPx = next) }
-        }
-
-        binding.btnAlign.setOnClickListener {
-            val next = if (settings.textAlign == ReaderSettings.ALIGN_JUSTIFY) {
-                ReaderSettings.ALIGN_LEFT
-            } else {
-                ReaderSettings.ALIGN_JUSTIFY
-            }
-            updateSettings { copy(textAlign = next) }
-        }
-
-        binding.btnThemeLight.setOnClickListener { updateSettings { copy(theme = ReaderSettings.THEME_LIGHT) } }
-        binding.btnThemeWarm.setOnClickListener { updateSettings { copy(theme = ReaderSettings.THEME_WARM) } }
-        binding.btnThemeDark.setOnClickListener { updateSettings { copy(theme = ReaderSettings.THEME_DARK) } }
-
-        binding.btnPageRefreshMode.setOnClickListener {
-            val next = when (settings.pageRefreshEvery) {
-                0 -> 5
-                5 -> 1
-                else -> 0
-            }
-            updateSettings { copy(pageRefreshEvery = next) }
+    private fun updatePageFlipReturnBadge() {
+        val origin = pageFlipOrigin ?: return
+        if (origin.first != currentChapterIndex || origin.second != currentPageIndex) {
+            binding.btnPageFlipReturn.text = tr(
+                "↩ Sayfa ${origin.second + 1}'e Dön",
+                "↩ Return to Page ${origin.second + 1}"
+            )
+            binding.btnPageFlipReturn.visibility = View.VISIBLE
+        } else {
+            binding.btnPageFlipReturn.visibility = View.GONE
         }
     }
 
     private fun handleTap(x: Float, width: Int) {
+        if (isTouchscreenDisabled) return
+        if (binding.readerMoreDropdownOverlay.visibility == View.VISIBLE) {
+            binding.readerMoreDropdownOverlay.visibility = View.GONE
+            return
+        }
         if (isSettingsVisible) {
-            isSettingsVisible = false
-            binding.displaySettingsPanel.visibility = View.GONE
+            closeDisplaySettingsPanel()
+            toggleHud(false)
             return
         }
         if (isHudVisible) {
@@ -806,14 +1191,296 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun toggleHud(show: Boolean) {
         isHudVisible = show
+        if (!show) {
+            binding.readerMoreDropdownOverlay.visibility = View.GONE
+            closeDisplaySettingsPanel()
+        }
         val vis = if (show) View.VISIBLE else View.GONE
         binding.topHud.visibility = vis
-        binding.bottomHud.visibility = vis
+        binding.bottomHud.visibility = if (show && !isSettingsVisible) View.VISIBLE else View.GONE
         if (show) {
             updateHudInfo()
             updateBookmarkIcon()
         }
     }
+
+    // --- KINDLE PAPERWHITE TABLE OF CONTENTS ("GO TO") BOTTOM SHEET (Photo #2) ---
+
+    private fun openKindleTocSheet() {
+        val currentBook = book ?: return
+        toggleHud(false)
+        binding.tocBookTitle.text = if (currentBook.author.isNotBlank() && !currentBook.title.contains(currentBook.author, true)) {
+            "${currentBook.author} - ${currentBook.title}"
+        } else {
+            currentBook.title
+        }
+        binding.tocBookAuthor.text = currentBook.author
+        populateTocSheet(mode = 0)
+        binding.tocSheetOverlay.visibility = View.VISIBLE
+    }
+
+    private data class TocRow(
+        val title: String,
+        val rightNumber: String,
+        val isActive: Boolean,
+        val onClick: () -> Unit
+    )
+
+    private fun populateTocSheet(mode: Int) {
+        val currentBook = book ?: return
+        stylePill(binding.pillTocContents, mode == 0)
+        stylePill(binding.pillTocBookmarks, mode == 1)
+        stylePill(binding.pillTocNotes, false)
+
+        val rows = mutableListOf<TocRow>()
+        if (mode == 1) {
+            val bms = db.getBookmarks(currentBook.id)
+            if (bms.isEmpty()) {
+                rows.add(TocRow(tr("Henüz yer imi eklenmedi", "No bookmarks yet"), "", false) {})
+            } else {
+                bms.forEach { bm ->
+                    rows.add(
+                        TocRow(
+                            title = bm.label,
+                            rightNumber = "${bm.pageIndex + 1}",
+                            isActive = bm.chapterIndex == currentChapterIndex && bm.pageIndex == currentPageIndex,
+                            onClick = {
+                                binding.tocSheetOverlay.visibility = View.GONE
+                                if (currentBook.format == BookFormat.PDF) {
+                                    goToPdfPage(bm.pageIndex)
+                                } else {
+                                    currentPageIndex = bm.pageIndex
+                                    pendingGoToLastPage = false
+                                    if (bm.chapterIndex == currentChapterIndex) jumpToWebViewPage(bm.pageIndex)
+                                    else loadEpubChapter(bm.chapterIndex)
+                                }
+                            }
+                        )
+                    )
+                }
+            }
+        } else if (currentBook.format == BookFormat.PDF) {
+            val hlPages = db.getHighlights(currentBook.id).map { it.pageIndex }.toSet()
+            val inkPages = db.getAnnotatedPdfPages(currentBook.id).toSet()
+            for (p in 0 until pdfPageCount) {
+                val suffix = when {
+                    p in hlPages && p in inkPages -> "  •  ✎"
+                    p in inkPages -> "  ✎"
+                    p in hlPages -> "  •"
+                    else -> ""
+                }
+                rows.add(
+                    TocRow(
+                        title = "${tr("Sayfa", "Page")} ${p + 1}$suffix",
+                        rightNumber = "${p + 1}",
+                        isActive = p == currentPageIndex,
+                        onClick = {
+                            binding.tocSheetOverlay.visibility = View.GONE
+                            goToPdfPage(p)
+                        }
+                    )
+                )
+            }
+        } else {
+            chapters.forEachIndexed { idx, chap ->
+                rows.add(
+                    TocRow(
+                        title = chap.title,
+                        rightNumber = "${idx + 1}",
+                        isActive = idx == currentChapterIndex,
+                        onClick = {
+                            binding.tocSheetOverlay.visibility = View.GONE
+                            currentPageIndex = 0
+                            pendingGoToLastPage = false
+                            loadEpubChapter(idx)
+                        }
+                    )
+                )
+            }
+        }
+
+        binding.tocRecyclerView.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                val v = LayoutInflater.from(parent.context).inflate(R.layout.item_kindle_toc_row, parent, false)
+                return object : RecyclerView.ViewHolder(v) {}
+            }
+
+            override fun getItemCount(): Int = rows.size
+
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                val row = rows[position]
+                val bar = holder.itemView.findViewById<View>(R.id.tocActiveBar)
+                val title = holder.itemView.findViewById<TextView>(R.id.tocItemTitle)
+                val num = holder.itemView.findViewById<TextView>(R.id.tocItemPageNum)
+                bar.visibility = if (row.isActive) View.VISIBLE else View.INVISIBLE
+                title.text = row.title
+                title.setTypeface(null, if (row.isActive) Typeface.BOLD else Typeface.NORMAL)
+                num.text = row.rightNumber
+                num.setTypeface(null, if (row.isActive) Typeface.BOLD else Typeface.NORMAL)
+                holder.itemView.setOnClickListener { row.onClick() }
+            }
+        }
+
+        val activePos = rows.indexOfFirst { it.isActive }
+        if (activePos > 2) {
+            binding.tocRecyclerView.scrollToPosition((activePos - 2).coerceAtLeast(0))
+        }
+    }
+
+    private fun showDirectGoToPageDialog() {
+        val currentBook = book ?: return
+        val maxVal = if (currentBook.format == BookFormat.PDF) pdfPageCount else currentChapterPageCount
+        val input = EditText(this).apply {
+            hint = "1 – ${maxVal.coerceAtLeast(1)}"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setPadding(36, 24, 36, 24)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(tr("Sayfaya Git", "Go to Page"))
+            .setView(input)
+            .setPositiveButton(tr("Git", "Go")) { _, _ ->
+                val target = (input.text.toString().trim().toIntOrNull() ?: return@setPositiveButton) - 1
+                binding.tocSheetOverlay.visibility = View.GONE
+                if (currentBook.format == BookFormat.PDF) {
+                    goToPdfPage(target.coerceIn(0, (pdfPageCount - 1).coerceAtLeast(0)))
+                } else {
+                    currentPageIndex = target.coerceIn(0, (currentChapterPageCount - 1).coerceAtLeast(0))
+                    jumpToWebViewPage(currentPageIndex)
+                }
+            }
+            .setNegativeButton(tr("İptal", "Cancel"), null)
+            .show()
+    }
+
+    // --- KINDLE PAPERWHITE 3x3 (9-PAGE) PAGE FLIP GRID VIEW (Photo #6) ---
+
+    private fun totalNavigableUnits(): Int {
+        val currentBook = book ?: return 1
+        return when (currentBook.format) {
+            BookFormat.PDF -> pdfPageCount.coerceAtLeast(1)
+            else -> if (currentChapterPageCount > 1) currentChapterPageCount else chapters.size.coerceAtLeast(1)
+        }
+    }
+
+    private fun currentNavigableUnit(): Int {
+        val currentBook = book ?: return 0
+        return when (currentBook.format) {
+            BookFormat.PDF -> currentPageIndex
+            else -> if (currentChapterPageCount > 1) currentPageIndex else currentChapterIndex
+        }
+    }
+
+    private fun openGridPageFlip() {
+        if (pageFlipOrigin == null) {
+            pageFlipOrigin = currentChapterIndex to currentPageIndex
+        }
+        toggleHud(false)
+        val total = totalNavigableUnits()
+        val cur = currentNavigableUnit().coerceIn(0, (total - 1).coerceAtLeast(0))
+        gridFlipWindowStart = (cur / 9) * 9
+        binding.gridPageSeekBar.max = (total - 1).coerceAtLeast(0)
+        binding.gridPageSeekBar.progress = cur
+        binding.txtGridScrubTitle.text = tr("En Son Konum", "Most Recent")
+        renderGridPageFlipCards()
+        binding.pageFlipGridOverlay.visibility = View.VISIBLE
+    }
+
+    private fun renderGridPageFlipCards() {
+        val currentBook = book ?: return
+        val total = totalNavigableUnits()
+        val curUnit = currentNavigableUnit()
+        val endExclusive = (gridFlipWindowStart + 9).coerceAtMost(total)
+        val indices = (gridFlipWindowStart until endExclusive).toList()
+
+        binding.btnGridPrev9.alpha = if (gridFlipWindowStart > 0) 1f else 0.25f
+        binding.btnGridNext9.alpha = if (endExclusive < total) 1f else 0.25f
+
+        val fullChapterPlain = if (currentBook.format == BookFormat.TXT) {
+            (txtHtmlCache ?: "").replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
+        } else {
+            chapterPlainSnippets.getOrNull(currentChapterIndex).orEmpty()
+        }
+
+        binding.pageFlipGridRecyclerView.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                val v = LayoutInflater.from(parent.context).inflate(R.layout.item_kindle_page_flip_card, parent, false)
+                return object : RecyclerView.ViewHolder(v) {}
+            }
+
+            override fun getItemCount(): Int = indices.size
+
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                val unitIdx = indices[position]
+                val frame = holder.itemView.findViewById<View>(R.id.miniPageCardFrame)
+                val img = holder.itemView.findViewById<ImageView>(R.id.miniPageBitmap)
+                val txt = holder.itemView.findViewById<TextView>(R.id.miniPageTextPreview)
+                val badge = holder.itemView.findViewById<TextView>(R.id.miniPageBadge)
+
+                badge.text = "${unitIdx + 1}"
+                frame.setBackgroundResource(
+                    if (unitIdx == curUnit) R.drawable.bg_kindle_layout_box_selected
+                    else R.drawable.bg_kindle_layout_box_unselected
+                )
+
+                if (currentBook.format == BookFormat.PDF) {
+                    txt.visibility = View.GONE
+                    img.visibility = View.VISIBLE
+                    val thumb = getOrRenderPdfMiniThumb(unitIdx)
+                    img.setImageBitmap(thumb)
+                } else {
+                    img.visibility = View.GONE
+                    txt.visibility = View.VISIBLE
+                    val previewText = if (currentChapterPageCount > 1 && fullChapterPlain.isNotBlank()) {
+                        val sliceLen = (fullChapterPlain.length / currentChapterPageCount.coerceAtLeast(1)).coerceAtLeast(180)
+                        val start = (unitIdx * sliceLen).coerceAtMost((fullChapterPlain.length - 1).coerceAtLeast(0))
+                        val end = (start + 340).coerceAtMost(fullChapterPlain.length)
+                        fullChapterPlain.substring(start, end)
+                    } else {
+                        val chapTitle = chapters.getOrNull(unitIdx)?.title ?: currentBook.title
+                        val snip = chapterPlainSnippets.getOrNull(unitIdx).orEmpty().take(320)
+                        "$chapTitle\n\n$snip"
+                    }
+                    txt.text = previewText
+                }
+
+                holder.itemView.setOnClickListener {
+                    binding.pageFlipGridOverlay.visibility = View.GONE
+                    if (currentBook.format == BookFormat.PDF) {
+                        goToPdfPage(unitIdx)
+                    } else if (currentChapterPageCount > 1) {
+                        currentPageIndex = unitIdx
+                        jumpToWebViewPage(unitIdx)
+                    } else {
+                        currentPageIndex = 0
+                        pendingGoToLastPage = false
+                        loadEpubChapter(unitIdx)
+                    }
+                    updatePageFlipReturnBadge()
+                }
+            }
+        }
+    }
+
+    private fun getOrRenderPdfMiniThumb(pageIdx: Int): Bitmap? {
+        pdfMiniThumbCache.get(pageIdx)?.let { if (!it.isRecycled) return it }
+        val renderer = pdfRenderer ?: return null
+        if (pageIdx !in 0 until pdfPageCount) return null
+        return try {
+            renderer.openPage(pageIdx).use { page ->
+                val w = 260
+                val h = (w * page.height.toFloat() / page.width.toFloat().coerceAtLeast(1f)).toInt().coerceAtLeast(1)
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                Canvas(bmp).drawColor(Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                pdfMiniThumbCache.put(pageIdx, bmp)
+                bmp
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // --- E-Ink Refresh & Book Loading ---
 
     private fun triggerEinkPageRefreshIfNeeded() {
         pageTurnCounter++
@@ -842,7 +1509,11 @@ class ReaderActivity : AppCompatActivity() {
                 return@launch
             }
             book = loaded
-            binding.hudBookTitle.text = loaded.title
+            binding.hudBookTitle.text = if (loaded.author.isNotBlank() && !loaded.title.contains(loaded.author, true)) {
+                "${loaded.author} - ${loaded.title}"
+            } else {
+                loaded.title
+            }
             currentChapterIndex = loaded.currentChapter
             currentPageIndex = loaded.currentPage
 
@@ -874,7 +1545,20 @@ class ReaderActivity : AppCompatActivity() {
             val ok = withContext(Dispatchers.IO) {
                 val parsed = EpubParser.parseMetadata(file)
                 chapters = parsed.chapters
-                EpubParser.extractEpubToDir(file, cacheDir)
+                val extracted = EpubParser.extractEpubToDir(file, cacheDir)
+                if (extracted) {
+                    chapterPlainSnippets = chapters.map { ch ->
+                        val cf = File(cacheDir, ch.href)
+                        if (cf.exists()) {
+                            cf.readText(Charsets.UTF_8)
+                                .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+                                .replace(Regex("<[^>]+>"), " ")
+                                .replace(Regex("\\s+"), " ")
+                                .trim()
+                        } else ""
+                    }
+                }
+                extracted
             }
             if (!ok || chapters.isEmpty()) {
                 Toast.makeText(this@ReaderActivity, "EPUB içeriği okunamadı", Toast.LENGTH_SHORT).show()
@@ -924,6 +1608,7 @@ class ReaderActivity : AppCompatActivity() {
             }
             val html = withContext(Dispatchers.IO) {
                 val text = file.readText(Charsets.UTF_8)
+                chapterPlainSnippets = listOf(text.replace(Regex("\\s+"), " ").trim())
                 val escaped = text
                     .replace("&", "&amp;")
                     .replace("<", "&lt;")
@@ -939,6 +1624,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun openPdf(loaded: Book) {
+        binding.btnDisplaySettings.text = "Aa"
         binding.readerWebView.visibility = View.GONE
 
         val file = File(loaded.filePath)
@@ -962,7 +1648,6 @@ class ReaderActivity : AppCompatActivity() {
             applyPdfDisplayMode()
             refreshStylusUi()
 
-            // Load PDFBox text layer asynchronously so long-press word highlighting is ready
             lifecycleScope.launch(Dispatchers.IO) {
                 try {
                     PdfTextExtractor.ensureInitialized(this@ReaderActivity)
@@ -1007,7 +1692,7 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun applyPdfDisplayMode() {
-        binding.btnDisplaySettings.text = if (isPdfScrollMode) tr("Sayfa", "Page") else tr("Kaydır", "Scroll")
+        binding.btnDisplaySettings.text = "Aa"
         if (isPdfScrollMode) {
             binding.pdfPageImage.visibility = View.GONE
             binding.pdfTextOverlay.visibility = View.GONE
@@ -1113,6 +1798,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun closePdf() {
         pdfBitmapCache.evictAll()
+        pdfMiniThumbCache.evictAll()
         pdfWordCache.evictAll()
         currentPdfBitmap?.recycle()
         currentPdfBitmap = null
@@ -1180,19 +1866,26 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun updateHudInfo() {
         val currentBook = book ?: return
-        binding.footerClockText.visibility = if (settings.showClock && footerMode != 3) View.VISIBLE else View.GONE
+        val fMode = settings.footerProgressMode
+        binding.footerClockText.visibility = if (settings.showClock && fMode != 3) View.VISIBLE else View.GONE
         binding.footerClockText.text = clockFormat.format(Date())
 
         if (currentBook.format == BookFormat.PDF) {
             val total = pdfPageCount.coerceAtLeast(1)
             val pct = (((currentPageIndex + 1).toFloat() / total) * 100f).toInt().coerceIn(0, 100)
             val pctStr = if (LocaleHelper.isEnglish(this)) "$pct%" else "%$pct"
-            val pageStr = tr("Sayfa ${currentPageIndex + 1} / $total", "Page ${currentPageIndex + 1} / $total")
+            val minsLeft = ((total - currentPageIndex - 1).coerceAtLeast(0) * 1.4f).roundToInt()
+            val pageStr = tr("Sayfa ${currentPageIndex + 1} / $total", "Page ${currentPageIndex + 1} of $total")
+            val timeStr = tr("$minsLeft dk kaldı", "$minsLeft mins left in book")
+
             binding.hudChapterTitle.text = currentBook.title
-            binding.hudPageInfo.text = pageStr
-            binding.hudPercentInfo.text = pctStr
-            binding.footerLeftText.text = if (footerMode == 3) "" else pageStr
-            binding.footerRightText.text = if (footerMode == 3) "" else pctStr
+            binding.hudPageInfo.text = "$pageStr | $timeStr | $pctStr"
+            binding.footerLeftText.text = when (fMode) {
+                1, 2 -> timeStr
+                3 -> ""
+                else -> pageStr
+            }
+            binding.footerRightText.text = if (fMode == 3) "" else pctStr
             binding.pageSeekBar.max = (total - 1).coerceAtLeast(0)
             binding.pageSeekBar.progress = currentPageIndex
         } else {
@@ -1203,15 +1896,6 @@ class ReaderActivity : AppCompatActivity() {
                 .toInt().coerceIn(0, 100)
             val pctStr = if (LocaleHelper.isEnglish(this)) "$overallPct%" else "%$overallPct"
 
-            binding.hudChapterTitle.text = chapterTitle
-            binding.hudPageInfo.text = tr(
-                "Bölüm ${currentChapterIndex + 1}/$totalChap · Sayfa ${currentPageIndex + 1}/$currentChapterPageCount",
-                "Ch ${currentChapterIndex + 1}/$totalChap · Page ${currentPageIndex + 1}/$currentChapterPageCount"
-            )
-            binding.hudPercentInfo.text = pctStr
-            binding.pageSeekBar.max = (currentChapterPageCount - 1).coerceAtLeast(0)
-            binding.pageSeekBar.progress = currentPageIndex
-
             val remainingPagesInChap = (currentChapterPageCount - currentPageIndex - 1).coerceAtLeast(0)
             val minsPerPage = ((chapterWordCount.toFloat() / currentChapterPageCount.coerceAtLeast(1)) / 210f)
                 .coerceAtLeast(0.4f)
@@ -1219,13 +1903,21 @@ class ReaderActivity : AppCompatActivity() {
             val remainingChaps = (totalChap - currentChapterIndex - 1).coerceAtLeast(0)
             val bookMinsLeft = (chapMinsLeft + remainingChaps * (chapterWordCount.coerceAtLeast(400) / 210f)).roundToInt()
 
-            binding.footerLeftText.text = when (footerMode) {
-                1 -> tr("Bölümde kalan: ~$chapMinsLeft dk", "Left in chapter: ~$chapMinsLeft min")
-                2 -> tr("Kitapta kalan: ~$bookMinsLeft dk", "Left in book: ~$bookMinsLeft min")
+            binding.hudChapterTitle.text = chapterTitle
+            binding.hudPageInfo.text = tr(
+                "Sayfa ${currentPageIndex + 1} / $currentChapterPageCount | Kitapta $bookMinsLeft dk kaldı | $pctStr",
+                "Page ${currentPageIndex + 1} of $currentChapterPageCount | $bookMinsLeft mins left in book | $pctStr"
+            )
+            binding.pageSeekBar.max = (currentChapterPageCount - 1).coerceAtLeast(0)
+            binding.pageSeekBar.progress = currentPageIndex
+
+            binding.footerLeftText.text = when (fMode) {
+                1 -> tr("Bölümde kalan: $chapMinsLeft dk", "$chapMinsLeft mins left in chapter")
+                2 -> tr("Kitapta kalan: $bookMinsLeft dk", "$bookMinsLeft mins left in book")
                 3 -> ""
-                else -> "$chapterTitle · ${currentPageIndex + 1}/$currentChapterPageCount"
+                else -> tr("Sayfa ${currentPageIndex + 1} / $currentChapterPageCount", "Page ${currentPageIndex + 1} of $currentChapterPageCount")
             }
-            binding.footerRightText.text = if (footerMode == 3) "" else pctStr
+            binding.footerRightText.text = if (fMode == 3) "" else pctStr
         }
     }
 
@@ -1245,7 +1937,7 @@ class ReaderActivity : AppCompatActivity() {
         db.updateReadingProgress(currentBook.id, currentChapterIndex, currentPageIndex, total, progress)
     }
 
-    // --- Highlights, Notes, Dictionary, X-Ray, Quote Share (Unified EPUB + TXT + PDF) ---
+    // --- Highlights, Notes, Dictionary, X-Ray, Quote Share ---
 
     private fun currentOrLastSelection(): String =
         selectedText.trim().ifEmpty { lastNonEmptySelectedText.trim() }
@@ -1488,30 +2180,6 @@ class ReaderActivity : AppCompatActivity() {
         startActivity(Intent.createChooser(intent, "Alıntıyı Paylaş"))
     }
 
-    private fun showOverflowMenu() {
-        val options = arrayOf(
-            "Bu Kitap Hakkında",
-            "Sayfa Ekran Görüntüsü Kaydet",
-            "Kavramlar",
-            if (settings.showClock) "Alt Bilgi Saatini Gizle" else "Alt Bilgi Saatini Göster"
-        )
-
-        AlertDialog.Builder(this)
-            .setTitle("Seçenekler")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showAboutBookDialog()
-                    1 -> savePageScreenshot()
-                    2 -> startActivity(Intent(this, VocabularyActivity::class.java))
-                    3 -> {
-                        updateSettings { copy(showClock = !showClock) }
-                        updateHudInfo()
-                    }
-                }
-            }
-            .show()
-    }
-
     private fun showAboutBookDialog() {
         val currentBook = book ?: return
         val file = File(currentBook.filePath)
@@ -1520,22 +2188,23 @@ class ReaderActivity : AppCompatActivity() {
         val bmCount = db.getBookmarks(currentBook.id).size
 
         val info = buildString {
-            append("Başlık: ").append(currentBook.title).append("\n")
-            append("Yazar: ").append(currentBook.author).append("\n")
+            append(tr("Başlık: ", "Title: ")).append(currentBook.title).append("\n")
+            append(tr("Yazar: ", "Author: ")).append(currentBook.author).append("\n")
             append("Format: ").append(currentBook.format.label).append(" ($sizeMb)\n")
-            append("İlerleme: %").append(currentBook.progress.toInt()).append("\n")
+            append(tr("İlerleme: %", "Progress: ")).append(currentBook.progress.toInt())
+                .append(if (LocaleHelper.isEnglish(this@ReaderActivity)) "%\n" else "\n")
             if (currentBook.format == BookFormat.PDF) {
-                append("Toplam Sayfa: ").append(pdfPageCount).append("\n")
+                append(tr("Toplam Sayfa: ", "Total Pages: ")).append(pdfPageCount).append("\n")
             } else {
-                append("Toplam Bölüm: ").append(chapters.size).append("\n")
+                append(tr("Toplam Bölüm: ", "Total Chapters: ")).append(chapters.size).append("\n")
             }
-            append("Vurgu ve Notlar: ").append(hlCount).append("\n")
-            append("Yer İmleri: ").append(bmCount)
+            append(tr("Vurgu ve Notlar: ", "Highlights & Notes: ")).append(hlCount).append("\n")
+            append(tr("Yer İmleri: ", "Bookmarks: ")).append(bmCount)
         }
         AlertDialog.Builder(this)
-            .setTitle("Bu Kitap Hakkında")
+            .setTitle(tr("Bu Kitap Hakkında", "About This Book"))
             .setMessage(info)
-            .setPositiveButton("Tamam", null)
+            .setPositiveButton(tr("Tamam", "OK"), null)
             .show()
     }
 
@@ -1651,24 +2320,25 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun showSearchInBookDialog() {
+        toggleHud(false)
         val input = EditText(this).apply {
-            hint = "Kitapta aranacak kelime…"
+            hint = tr("Kitapta aranacak kelime…", "Search word or phrase in book…")
             setPadding(36, 24, 36, 24)
         }
         AlertDialog.Builder(this)
-            .setTitle("Kitap İçi Arama")
+            .setTitle(tr("Kitap İçi Arama", "Search in Book"))
             .setView(input)
-            .setPositiveButton("Ara") { _, _ ->
+            .setPositiveButton(tr("Ara", "Search")) { _, _ ->
                 val q = input.text.toString().trim()
                 if (q.length >= 2) performInBookSearch(q)
             }
-            .setNegativeButton("İptal", null)
+            .setNegativeButton(tr("İptal", "Cancel"), null)
             .show()
     }
 
     private fun performInBookSearch(query: String) {
         val currentBook = book ?: return
-        Toast.makeText(this, "Aranıyor…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("Aranıyor…", "Searching…"), Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val matches = withContext(Dispatchers.IO) {
                 val results = mutableListOf<Pair<Int, String>>()
@@ -1723,7 +2393,7 @@ class ReaderActivity : AppCompatActivity() {
             } else {
                 val labels = matches.map { it.second }.toTypedArray()
                 AlertDialog.Builder(this@ReaderActivity)
-                    .setTitle("${matches.size} sonuç bulundu")
+                    .setTitle("${matches.size} ${tr("sonuç bulundu", "results found")}")
                     .setItems(labels) { _, which ->
                         if (currentBook.format == BookFormat.PDF) {
                             goToPdfPage(matches[which].first)
@@ -1744,13 +2414,13 @@ class ReaderActivity : AppCompatActivity() {
         val existing = db.findBookmark(currentBook.id, currentChapterIndex, currentPageIndex)
         if (existing != null) {
             db.deleteBookmark(existing.id)
-            Toast.makeText(this, "Yer imi kaldırıldı", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Yer imi kaldırıldı", "Bookmark removed"), Toast.LENGTH_SHORT).show()
         } else {
             val label = if (currentBook.format == BookFormat.PDF) {
-                "Sayfa ${currentPageIndex + 1}"
+                "${tr("Sayfa", "Page")} ${currentPageIndex + 1}"
             } else {
                 val chap = chapters.getOrNull(currentChapterIndex)?.title ?: "Bölüm ${currentChapterIndex + 1}"
-                "$chap · Sayfa ${currentPageIndex + 1}"
+                "$chap · ${tr("Sayfa", "Page")} ${currentPageIndex + 1}"
             }
             db.addBookmark(
                 Bookmark(
@@ -1760,7 +2430,7 @@ class ReaderActivity : AppCompatActivity() {
                     label = label
                 )
             )
-            Toast.makeText(this, "Yer imi eklendi", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Yer imi eklendi", "Bookmark added"), Toast.LENGTH_SHORT).show()
         }
         updateBookmarkIcon()
     }
@@ -1773,93 +2443,13 @@ class ReaderActivity : AppCompatActivity() {
         )
     }
 
-    private fun showTocAndBookmarksDialog() {
-        val currentBook = book ?: return
-        val choices = arrayOf("İçindekiler", "Yer İmleri", "Notlar ve Vurgular")
-        AlertDialog.Builder(this)
-            .setTitle(currentBook.title)
-            .setItems(choices) { _, which ->
-                when (which) {
-                    0 -> showTocDialog()
-                    1 -> showBookmarksDialog()
-                    2 -> openNotebook()
-                }
-            }
-            .show()
-    }
-
-    private fun showTocDialog() {
-        val currentBook = book ?: return
-        if (currentBook.format == BookFormat.PDF) {
-            val highlightedPages = db.getHighlights(currentBook.id).map { it.pageIndex }.toSet()
-            val inkPages = db.getAnnotatedPdfPages(currentBook.id).toSet()
-            val items = (1..pdfPageCount).map { p ->
-                val hasHl = (p - 1) in highlightedPages
-                val hasInk = (p - 1) in inkPages
-                when {
-                    hasHl && hasInk -> "Sayfa $p (Vurgulu + Kalem)"
-                    hasInk -> "Sayfa $p (✎ Kalem Notlu)"
-                    hasHl -> "Sayfa $p (Vurgulu)"
-                    else -> "Sayfa $p"
-                }
-            }.toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("Sayfaya Git")
-                .setItems(items) { _, which ->
-                    goToPdfPage(which)
-                    toggleHud(false)
-                }
-                .show()
-        } else {
-            if (chapters.isEmpty()) return
-            val items = chapters.map { it.title }.toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle(getString(R.string.toc_title))
-                .setItems(items) { _, which ->
-                    currentPageIndex = 0
-                    pendingGoToLastPage = false
-                    loadEpubChapter(which)
-                    toggleHud(false)
-                }
-                .show()
-        }
-    }
-
-    private fun showBookmarksDialog() {
-        val currentBook = book ?: return
-        val bookmarks = db.getBookmarks(currentBook.id)
-        if (bookmarks.isEmpty()) {
-            Toast.makeText(this, "Henüz yer imi yok", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val labels = bookmarks.map { it.label }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.bookmarks_title))
-            .setItems(labels) { _, which ->
-                val bm = bookmarks[which]
-                if (currentBook.format == BookFormat.PDF) {
-                    goToPdfPage(bm.pageIndex)
-                } else {
-                    currentPageIndex = bm.pageIndex
-                    pendingGoToLastPage = false
-                    if (bm.chapterIndex == currentChapterIndex) {
-                        jumpToWebViewPage(bm.pageIndex)
-                    } else {
-                        loadEpubChapter(bm.chapterIndex)
-                    }
-                }
-                toggleHud(false)
-            }
-            .show()
-    }
-
     // --- Aa Themes, Custom Fonts & Display Settings ---
 
     private fun showLoadPresetDialog() {
         val presets = ReaderSettings.loadPresets(this)
-        val labels = presets.map { "${it.name} (${it.fontSizeSp}px)" }.toTypedArray()
+        val labels = presets.map { "${it.name} (${ReaderSettings.fontDisplayName(it.fontFamily, it.customFontPath)} · ${it.fontSizeSp}px)" }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Kayıtlı Görünüm Temaları")
+            .setTitle(tr("Kayıtlı Temaları Yönet", "Manage Saved Themes"))
             .setItems(labels) { _, which ->
                 val p = presets[which]
                 updateSettings {
@@ -1875,56 +2465,41 @@ class ReaderActivity : AppCompatActivity() {
                     )
                 }
             }
+            .setNeutralButton(tr("Tema Sil", "Delete Theme")) { _, _ ->
+                if (presets.isEmpty()) return@setNeutralButton
+                val names = presets.map { it.name }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle(tr("Silinecek Tema", "Delete Theme"))
+                    .setItems(names) { _, idx ->
+                        ReaderSettings.deletePreset(this, presets[idx].name)
+                        Toast.makeText(this, tr("Tema silindi", "Theme deleted"), Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+            .setNegativeButton(tr("Kapat", "Close"), null)
             .show()
     }
 
     private fun showSavePresetDialog() {
         val input = EditText(this).apply {
-            hint = "Tema adı (ör. Akşam Okuması)"
+            hint = tr("Tema adı (ör. Akşam Okuması)", "Theme name (e.g. Evening Reading)")
             setPadding(36, 24, 36, 24)
         }
         AlertDialog.Builder(this)
-            .setTitle("Görünüm Temasını Kaydet")
+            .setTitle(tr("Mevcut Ayarları Kaydet", "Save Current Settings"))
             .setView(input)
-            .setPositiveButton("Kaydet") { _, _ ->
+            .setPositiveButton(tr("Kaydet", "Save")) { _, _ ->
                 val name = input.text.toString().trim()
                 if (name.isNotEmpty()) {
                     ReaderSettings.savePreset(this, name, settings)
-                    Toast.makeText(this, "\"$name\" teması kaydedildi", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "\"$name\" kaydedildi", Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("İptal", null)
+            .setNegativeButton(tr("İptal", "Cancel"), null)
             .show()
     }
 
-    private fun showCustomFontPickerDialog() {
-        val fonts = CustomFontManager.listAvailableFonts(this)
-        val items = mutableListOf("+ Cihazdan Font Dosyası Seç (.ttf / .otf)")
-        fonts.forEach { items.add(it.name) }
-
-        AlertDialog.Builder(this)
-            .setTitle("Özel Yazı Tipi (TTF / OTF)")
-            .setItems(items.toTypedArray()) { _, which ->
-                if (which == 0) {
-                    importFontLauncher.launch(arrayOf("*/*"))
-                } else {
-                    val chosen = fonts[which - 1]
-                    updateSettings {
-                        copy(
-                            fontFamily = ReaderSettings.FONT_CUSTOM,
-                            customFontPath = chosen.file.absolutePath
-                        )
-                    }
-                }
-            }
-            .show()
-    }
-
-    private fun updateSettings(transform: ReaderSettings.() -> ReaderSettings) {
-        settings = settings.transform()
-        ReaderSettings.save(this, settings)
-        refreshSettingsUi()
-        applyThemeToChrome()
+    private fun reloadActiveBookSurface() {
         if (book?.format == BookFormat.EPUB) {
             loadEpubChapter(currentChapterIndex)
         } else if (book?.format == BookFormat.TXT) {
@@ -1932,68 +2507,107 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateSettings(transform: ReaderSettings.() -> ReaderSettings) {
+        settings = settings.transform()
+        ReaderSettings.save(this, settings)
+        refreshSettingsUi()
+        applyThemeToChrome()
+        reloadActiveBookSurface()
+    }
+
+    private fun styleLayoutBox(view: View, selected: Boolean) {
+        view.setBackgroundResource(
+            if (selected) R.drawable.bg_kindle_layout_box_selected else R.drawable.bg_kindle_layout_box_unselected
+        )
+    }
+
+    private fun styleThemeName(view: TextView, name: String, active: Boolean) {
+        if (!active) {
+            view.text = name
+            return
+        }
+        val text = SpannableString("$name\n${tr("Geçerli tema", "Current theme")}")
+        val start = name.length + 1
+        text.setSpan(RelativeSizeSpan(0.8f), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text.setSpan(StyleSpan(Typeface.ITALIC), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        view.text = text
+    }
+
+    private fun setKindleSwitch(view: View, checked: Boolean) {
+        view.setBackgroundResource(if (checked) R.drawable.bg_kindle_switch_on else R.drawable.bg_kindle_switch_off)
+    }
+
     private fun refreshSettingsUi() {
+        // 1. Themes Tab selection boxes (Photo #9)
+        val isCompact = settings.fontFamily == ReaderSettings.FONT_SERIF && settings.fontSizeSp == 17 && settings.marginPx == 16
+        val isStandard = settings.fontFamily == ReaderSettings.FONT_SERIF && settings.fontSizeSp == 20 && settings.marginPx == 28 && settings.lineHeight == 1.6f && settings.fontWeight == 400
+        val isLarge = settings.fontFamily == ReaderSettings.FONT_SERIF && settings.fontSizeSp == 26 && settings.marginPx == 36
+        val isCustom = !isCompact && !isStandard && !isLarge
+
+        styleLayoutBox(binding.themeBoxCustom, isCustom)
+        styleLayoutBox(binding.themeBoxCompact, isCompact)
+        styleLayoutBox(binding.themeBoxStandard, isStandard)
+        styleLayoutBox(binding.themeBoxLarge, isLarge)
+        styleThemeName(binding.themeNameCustom, tr("Özel", "Custom"), isCustom)
+        styleThemeName(binding.themeNameCompact, tr("Sıkışık", "Compact"), isCompact)
+        styleThemeName(binding.themeNameStandard, tr("Standart", "Standard"), isStandard)
+        styleThemeName(binding.themeNameLarge, tr("Büyük", "Large"), isLarge)
+
+        // 2. Font Tab
+        val activeFontLabel = ReaderSettings.fontDisplayName(settings.fontFamily, settings.customFontPath)
+        binding.txtActiveFontName.text = "$activeFontLabel  ›"
+
+        val boldIdx = boldWeights.indexOf(settings.fontWeight).let { if (it < 0) 0 else it }
+        binding.seekFontBold.progress = boldIdx
+        binding.txtBoldLevel.text = "$boldIdx"
+
+        val sizeIdx = fontSizes.indexOfFirst { it >= settings.fontSizeSp }.let { if (it < 0) 3 else it }
+        binding.seekFontSize.progress = sizeIdx
         binding.txtFontSizeValue.text = "${settings.fontSizeSp}"
-        binding.btnFontWeight.text = when (settings.fontWeight) {
-            500 -> tr("Kalınlık: Orta", "Weight: Medium")
-            700 -> tr("Kalınlık: Kalın", "Weight: Bold")
-            else -> tr("Kalınlık: Normal", "Weight: Regular")
-        }
-        binding.btnOrientation.text = when (settings.orientation) {
-            ReaderSettings.ORIENT_PORTRAIT -> tr("Yön: Dikey", "Orient: Portrait")
-            ReaderSettings.ORIENT_LANDSCAPE -> tr("Yön: Yatay", "Orient: Landscape")
-            else -> tr("Yön: Otomatik", "Orient: Auto")
-        }
-        binding.btnLineSpacing.text = when {
-            settings.lineHeight < 1.4f -> tr("Satır: Dar", "Spacing: Tight")
-            settings.lineHeight < 1.8f -> tr("Satır: Normal", "Spacing: Normal")
-            else -> tr("Satır: Geniş", "Spacing: Wide")
-        }
-        binding.btnMargins.text = when (settings.marginPx) {
-            16 -> tr("Kenar: Dar", "Margins: Narrow")
-            28 -> tr("Kenar: Orta", "Margins: Medium")
-            else -> tr("Kenar: Geniş", "Margins: Wide")
-        }
-        binding.btnAlign.text = if (settings.textAlign == ReaderSettings.ALIGN_JUSTIFY) {
-            tr("Hiza: İki Yana", "Align: Justify")
-        } else {
-            tr("Hiza: Sola", "Align: Left")
-        }
-        binding.btnPageRefreshMode.text = when (settings.pageRefreshEvery) {
-            1 -> tr("Yenile: Her Sayfa", "Refresh: Every")
-            5 -> tr("Yenile: 5 Sayfa", "Refresh: 5 Pgs")
-            else -> tr("Yenile: Kapalı", "Refresh: Off")
-        }
 
-        val customLabel = if (settings.fontFamily == ReaderSettings.FONT_CUSTOM && settings.customFontPath.isNotBlank()) {
-            File(settings.customFontPath).nameWithoutExtension.take(10)
-        } else {
-            tr("Özel Font…", "Custom Font…")
-        }
-        binding.btnFontCustom.text = customLabel
+        // 3. Layout Tab (Photo #7)
+        styleLayoutBox(binding.boxOrientPortrait, settings.orientation != ReaderSettings.ORIENT_LANDSCAPE)
+        styleLayoutBox(binding.boxOrientLandscape, settings.orientation == ReaderSettings.ORIENT_LANDSCAPE)
 
-        val fonts = mapOf(
-            ReaderSettings.FONT_SERIF to binding.btnFontSerif,
-            ReaderSettings.FONT_SANS to binding.btnFontSans,
-            ReaderSettings.FONT_MONO to binding.btnFontMono,
-            ReaderSettings.FONT_CUSTOM to binding.btnFontCustom
-        )
-        fonts.forEach { (key, btn) ->
-            val selected = settings.fontFamily == key
-            btn.setBackgroundResource(if (selected) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected)
-            btn.setTextColor(ContextCompat.getColor(this, if (selected) R.color.eink_white else R.color.eink_black))
-        }
+        styleLayoutBox(binding.boxMarginNarrow, settings.marginPx <= 18)
+        styleLayoutBox(binding.boxMarginMedium, settings.marginPx in 19..34)
+        styleLayoutBox(binding.boxMarginWide, settings.marginPx >= 35)
 
-        val themes = mapOf(
-            ReaderSettings.THEME_LIGHT to binding.btnThemeLight,
-            ReaderSettings.THEME_WARM to binding.btnThemeWarm,
-            ReaderSettings.THEME_DARK to binding.btnThemeDark
-        )
-        themes.forEach { (key, btn) ->
-            val selected = settings.theme == key
-            btn.setBackgroundResource(if (selected) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected)
-            btn.setTextColor(ContextCompat.getColor(this, if (selected) R.color.eink_white else R.color.eink_black))
+        styleLayoutBox(binding.boxAlignJustify, settings.textAlign == ReaderSettings.ALIGN_JUSTIFY)
+        styleLayoutBox(binding.boxAlignLeft, settings.textAlign == ReaderSettings.ALIGN_LEFT)
+
+        styleLayoutBox(binding.boxSpacingTight, settings.lineHeight < 1.45f)
+        styleLayoutBox(binding.boxSpacingNormal, settings.lineHeight in 1.45f..1.78f)
+        styleLayoutBox(binding.boxSpacingWide, settings.lineHeight > 1.78f)
+
+        val isPdf = book?.format == BookFormat.PDF
+        binding.rowPdfModeInLayout.visibility = if (isPdf) View.VISIBLE else View.GONE
+        setKindleSwitch(binding.switchReaderPdfScroll, isPdfScrollMode)
+
+        // 4. More Tab (Photos #4 & #5)
+        val progLabel = when (settings.footerProgressMode) {
+            1 -> tr("Bölümde kalan süre  ›", "Time left in chapter  ›")
+            2 -> tr("Kitapta kalan süre  ›", "Time left in book  ›")
+            3 -> tr("Gizli  ›", "None  ›")
+            else -> tr("Kitaptaki sayfa  ›", "Page in book  ›")
         }
+        binding.valAaReadingProgress.text = progLabel
+        setKindleSwitch(binding.switchAaClock, settings.showClock)
+        setKindleSwitch(binding.switchAaAnnotationMenu, settings.autoAnnotationMenu)
+
+        val surfaceLabel = when (settings.theme) {
+            ReaderSettings.THEME_WARM -> tr("Sıcak kâğıt  ›", "Warm  ›")
+            ReaderSettings.THEME_DARK -> tr("Koyu (Gece)  ›", "Dark  ›")
+            else -> tr("Beyaz  ›", "Light  ›")
+        }
+        binding.valAaSurfaceTheme.text = surfaceLabel
+
+        val refLabel = when (settings.pageRefreshEvery) {
+            1 -> tr("Her sayfa  ›", "Every page  ›")
+            5 -> tr("5 sayfa  ›", "Every 5 pages  ›")
+            else -> tr("Kapalı  ›", "Off  ›")
+        }
+        binding.valAaPageRefresh.text = refLabel
     }
 
     private fun applyThemeToChrome() {
@@ -2367,10 +2981,13 @@ class ReaderActivity : AppCompatActivity() {
         @JavascriptInterface
         fun onSelectionChanged(text: String) {
             runOnUiThread {
+                if (isTouchscreenDisabled) return@runOnUiThread
                 selectedText = text
                 if (text.isNotBlank()) {
                     lastNonEmptySelectedText = text
-                    binding.selectionBar.visibility = View.VISIBLE
+                    if (settings.autoAnnotationMenu) {
+                        binding.selectionBar.visibility = View.VISIBLE
+                    }
                 } else {
                     binding.selectionBar.postDelayed({
                         if (selectedText.isBlank()) {
@@ -2384,7 +3001,7 @@ class ReaderActivity : AppCompatActivity() {
         @JavascriptInterface
         fun onHighlightClicked(highlightId: Long) {
             runOnUiThread {
-                showHighlightDetailsDialog(highlightId)
+                if (!isTouchscreenDisabled) showHighlightDetailsDialog(highlightId)
             }
         }
     }
@@ -2402,6 +3019,8 @@ class ReaderActivity : AppCompatActivity() {
             else -> super.onKeyDown(keyCode, event)
         }
     }
+
+    private enum class AaTab { THEMES, FONT, LAYOUT, MORE }
 
     companion object {
         const val EXTRA_BOOK_ID = "extra_book_id"

@@ -2,103 +2,160 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginHorizontal="4dp"
-    android:layout_marginVertical="5dp"
-    android:background="@drawable/bg_eink_card"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:padding="12dp">
-
-    <FrameLayout
-        android:layout_width="58dp"
-        android:layout_height="90dp"
-        android:background="@drawable/bg_eink_cover_fallback"
-        android:padding="2dp">
-
-        <ImageView
-            android:id="@+id/bookCoverImage"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:scaleType="fitCenter" />
-
-        <TextView
-            android:id="@+id/bookCoverFallback"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:fontFamily="serif"
-            android:gravity="center"
-            android:padding="4dp"
-            android:textColor="@color/eink_black"
-            android:textSize="10sp"
-            android:textStyle="bold" />
-    </FrameLayout>
+    android:background="@color/eink_white"
+    android:orientation="vertical">
 
     <LinearLayout
-        android:layout_width="0dp"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="14dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="18dp"
+        android:paddingVertical="14dp">
 
-        <TextView
-            android:id="@+id/bookTitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:fontFamily="serif"
-            android:maxLines="2"
-            android:textColor="@color/eink_black"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+        <!-- Uncropped proportional cover thumbnail -->
+        <FrameLayout
+            android:layout_width="58dp"
+            android:layout_height="90dp"
+            android:background="@drawable/bg_eink_cover_fallback"
+            android:padding="1.5dp">
 
-        <TextView
-            android:id="@+id/bookAuthor"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/eink_muted"
-            android:textSize="13sp" />
+            <ImageView
+                android:id="@+id/bookCoverImage"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="fitCenter" />
 
+            <TextView
+                android:id="@+id/bookCoverFallback"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fontFamily="serif"
+                android:gravity="center"
+                android:padding="4dp"
+                android:textColor="@color/eink_black"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+
+        <!-- Kindle Paperwhite Metadata Column -->
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/bookTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="@color/eink_black"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/bookAuthor"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/eink_muted"
+                android:textSize="13.5sp" />
+
+            <!-- Kindle Progress Bar + "1% Read" OR Inverted "New" Pill -->
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/bookNewBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="#2E2E2E"
+                    android:paddingHorizontal="7dp"
+                    android:paddingVertical="1.5dp"
+                    android:text="New"
+                    android:textColor="@color/eink_white"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <ProgressBar
+                    android:id="@+id/bookProgressBar"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="96dp"
+                    android:layout_height="2.5dp"
+                    android:layout_marginEnd="10dp"
+                    android:max="100"
+                    android:progressBackgroundTint="@color/eink_border"
+                    android:progressTint="@color/eink_black" />
+
+                <TextView
+                    android:id="@+id/bookStatusText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="1% Read"
+                    android:textColor="@color/eink_muted"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/bookFormatBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_eink_chip_unselected"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="1dp"
-                android:text="EPUB"
-                android:textColor="@color/eink_black"
-                android:textSize="10sp"
-                android:textStyle="bold" />
+                android:layout_marginTop="4dp"
+                android:text="Document · EPUB"
+                android:textColor="@color/eink_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
 
-            <ProgressBar
-                android:id="@+id/bookProgressBar"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="0dp"
-                android:layout_height="3dp"
-                android:layout_marginHorizontal="10dp"
-                android:layout_weight="1"
-                android:max="100"
-                android:progressBackgroundTint="@color/eink_light_gray"
-                android:progressTint="@color/eink_black" />
+        <!-- Right Kindle Column: Three-Dot Menu + Downloaded Checkmark Circle -->
+        <LinearLayout
+            android:layout_width="36dp"
+            android:layout_height="84dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
 
             <TextView
-                android:id="@+id/bookStatusText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="YENİ"
+                android:id="@+id/btnBookMore"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:gravity="center"
+                android:text="⋮"
                 android:textColor="@color/eink_black"
-                android:textSize="12sp"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/bookDownloadedCheck"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_marginBottom="4dp"
+                android:background="@drawable/bg_kindle_circle_btn_active"
+                android:gravity="center"
+                android:text="✓"
+                android:textColor="@color/eink_white"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginHorizontal="18dp"
+        android:background="@color/eink_border" />
 </LinearLayout>

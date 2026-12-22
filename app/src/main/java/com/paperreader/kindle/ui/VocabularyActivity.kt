@@ -79,7 +79,7 @@ class VocabularyActivity : AppCompatActivity() {
         val tabs = listOf(binding.tabVocabLearning, binding.tabVocabMastered, binding.tabVocabAll)
         tabs.forEachIndexed { idx, tv ->
             val sel = idx == mode
-            tv.setBackgroundResource(if (sel) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected)
+            tv.setBackgroundResource(if (sel) R.drawable.bg_kindle_pill_selected else R.drawable.bg_kindle_pill_unselected)
             tv.setTextColor(ContextCompat.getColor(this, if (sel) R.color.eink_white else R.color.eink_black))
         }
         applyFilter()

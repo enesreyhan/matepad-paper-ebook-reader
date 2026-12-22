@@ -39,7 +39,7 @@
         android:layout_width="wrap_content"
         android:layout_height="38dp"
         android:layout_marginStart="12dp"
-        android:background="@drawable/bg_eink_chip_selected"
+        android:background="@drawable/bg_kindle_pill_selected"
         android:gravity="center"
         android:paddingHorizontal="16dp"
         android:text="İndir"

@@ -23,59 +23,86 @@ class BookAdapter(
     private val items = mutableListOf<Book>()
     var isGridMode: Boolean = true
         set(value) {
-            if (field != value) {
-                field = value
-                notifyDataSetChanged()
-            }
+            field = value
+            notifyDataSetChanged()
         }
 
-    private val coverCache = object : LruCache<String, Bitmap>(24) {}
+    private val coverCache = object : LruCache<String, Bitmap>(28) {}
 
-    fun submitList(books: List<Book>) {
+    fun submitList(newBooks: List<Book>) {
         items.clear()
-        items.addAll(books)
+        items.addAll(newBooks)
         notifyDataSetChanged()
     }
 
-    override fun getItemViewType(position: Int): Int {
-        return if (isGridMode) VIEW_GRID else VIEW_LIST
-    }
+    override fun getItemViewType(position: Int): Int = if (isGridMode) VIEW_GRID else VIEW_LIST
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): BookViewHolder {
-        val layout = if (viewType == VIEW_GRID) R.layout.item_book_grid else R.layout.item_book_list
-        val view = LayoutInflater.from(parent.context).inflate(layout, parent, false)
-        LocaleHelper.localizeViewTree(view)
-        return BookViewHolder(view)
+        val layoutRes = if (viewType == VIEW_GRID) R.layout.item_book_grid else R.layout.item_book_list
+        val view = LayoutInflater.from(parent.context).inflate(layoutRes, parent, false)
+        return BookViewHolder(view, viewType == VIEW_GRID)
     }
 
     override fun onBindViewHolder(holder: BookViewHolder, position: Int) {
-        val book = items[position]
-        holder.bind(book)
+        holder.bind(items[position])
     }
 
     override fun getItemCount(): Int = items.size
 
-    inner class BookViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+    inner class BookViewHolder(
+        itemView: View,
+        private val gridCard: Boolean
+    ) : RecyclerView.ViewHolder(itemView) {
         private val coverImage: ImageView = itemView.findViewById(R.id.bookCoverImage)
         private val coverFallback: TextView = itemView.findViewById(R.id.bookCoverFallback)
         private val formatBadge: TextView = itemView.findViewById(R.id.bookFormatBadge)
+        private val newBadge: TextView? = itemView.findViewById(R.id.bookNewBadge)
+        private val moreBtn: View? = itemView.findViewById(R.id.btnBookMore)
         private val titleText: TextView = itemView.findViewById(R.id.bookTitle)
         private val authorText: TextView = itemView.findViewById(R.id.bookAuthor)
         private val progressBar: ProgressBar = itemView.findViewById(R.id.bookProgressBar)
         private val statusText: TextView = itemView.findViewById(R.id.bookStatusText)
 
         fun bind(book: Book) {
-            titleText.text = book.title
+            val ctx = itemView.context
+            titleText.text = if (!gridCard && book.author.isNotBlank() && !book.title.contains(book.author, ignoreCase = true)) {
+                "${book.author} - ${book.title}"
+            } else {
+                book.title
+            }
             authorText.text = book.author
-            formatBadge.text = book.format.label
+
+            if (gridCard) {
+                formatBadge.text = book.format.label
+            } else {
+                val docWord = LocaleHelper.t(ctx, "Belge", "Document")
+                formatBadge.text = "$docWord · ${book.format.label}"
+            }
 
             val pct = book.progress.toInt().coerceIn(0, 100)
-            val ctx = itemView.context
-            progressBar.progress = pct
-            statusText.text = when {
-                book.isFinished -> LocaleHelper.t(ctx, "BİTTİ", "DONE")
-                book.lastReadAt == 0L && pct == 0 -> LocaleHelper.t(ctx, "YENİ", "NEW")
-                else -> if (LocaleHelper.isEnglish(ctx)) "$pct%" else "%$pct"
+            val isNew = !book.isFinished && book.lastReadAt == 0L && pct == 0
+            progressBar.progress = if (book.isFinished) 100 else pct
+
+            if (isNew) {
+                newBadge?.text = LocaleHelper.t(ctx, "Yeni", "New")
+                newBadge?.visibility = View.VISIBLE
+                if (!gridCard) {
+                    progressBar.visibility = View.GONE
+                    statusText.visibility = View.GONE
+                } else {
+                    progressBar.visibility = View.VISIBLE
+                    statusText.visibility = View.VISIBLE
+                    statusText.text = LocaleHelper.t(ctx, "Yeni", "New")
+                }
+            } else {
+                newBadge?.visibility = View.GONE
+                progressBar.visibility = View.VISIBLE
+                statusText.visibility = View.VISIBLE
+                statusText.text = when {
+                    book.isFinished -> LocaleHelper.t(ctx, "Okundu", "Read")
+                    gridCard -> if (LocaleHelper.isEnglish(ctx)) "$pct%" else "%$pct"
+                    else -> if (LocaleHelper.isEnglish(ctx)) "${pct.coerceAtLeast(1)}% Read" else "%${pct.coerceAtLeast(1)} Okundu"
+                }
             }
 
             val bmp = loadCover(book.coverPath)
@@ -95,6 +122,7 @@ class BookAdapter(
                 onLongClick(book)
                 true
             }
+            moreBtn?.setOnClickListener { onLongClick(book) }
         }
 
         private fun loadCover(path: String?): Bitmap? {

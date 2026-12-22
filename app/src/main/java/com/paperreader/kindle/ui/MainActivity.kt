@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -63,12 +64,14 @@ class MainActivity : AppCompatActivity() {
     private var vocabFilterMode = 0 // 0 = Learning, 1 = Mastered, 2 = All
 
     private var currentTab = Tab.HOME
-    private var currentFilter = Filter.ALL
+    private var statusFilter = StatusFilter.ALL
+    private var typeFilter: BookFormat? = null
     private var selectedCollectionId: Long? = null
     private var selectedCollectionName: String? = null
     private var collectionBookIds: Set<Long> = emptySet()
 
     private var currentSort = Sort.RECENT
+    private var sortDescending = true
     private var isGridMode = true
     private var searchQuery = ""
     private var pinUnlocked = false
@@ -129,17 +132,24 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (currentTab != Tab.HOME) {
-                    switchTab(Tab.HOME)
-                } else if (!BootStartupManager.isCurrentDefaultHomeApp(this@MainActivity)) {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                val quickShade = binding.root.findViewById<View>(R.id.kindleQuickShadeOverlay)
+                when {
+                    quickShade.visibility == View.VISIBLE -> quickShade.visibility = View.GONE
+                    binding.mainOverflowOverlay.visibility == View.VISIBLE -> binding.mainOverflowOverlay.visibility = View.GONE
+                    binding.filtersSheetOverlay.visibility == View.VISIBLE -> binding.filtersSheetOverlay.visibility = View.GONE
+                    binding.sortSheetOverlay.visibility == View.VISIBLE -> binding.sortSheetOverlay.visibility = View.GONE
+                    currentTab != Tab.HOME -> switchTab(Tab.HOME)
+                    !BootStartupManager.isCurrentDefaultHomeApp(this@MainActivity) -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
                 }
             }
         })
 
         setupAdapters()
         setupListeners()
+        setupKindleOverlays()
         setupVocabListeners()
         setupSettingsListeners()
         val restoredTab = savedInstanceState?.getString("active_tab")
@@ -261,20 +271,30 @@ class MainActivity : AppCompatActivity() {
         binding.tabVocabulary.setOnClickListener { switchTab(Tab.VOCABULARY) }
         binding.tabSettings.setOnClickListener { switchTab(Tab.SETTINGS) }
 
-        // Quick jumps from the 4-box stats strip on Home
         binding.statBoxBooks.setOnClickListener {
-            setFilter(Filter.ALL)
+            clearAllFilters()
             switchTab(Tab.LIBRARY)
         }
         binding.statBoxFinished.setOnClickListener {
-            setFilter(Filter.FINISHED)
+            statusFilter = StatusFilter.READ
+            typeFilter = null
+            applyLibraryFilters()
             switchTab(Tab.LIBRARY)
+        }
+        binding.statBoxHighlights.setOnClickListener {
+            val target = allBooks.firstOrNull { db.getHighlights(it.id).isNotEmpty() } ?: allBooks.firstOrNull()
+            if (target != null) {
+                startActivity(Intent(this, NotebookActivity::class.java).apply {
+                    putExtra(NotebookActivity.EXTRA_BOOK_ID, target.id)
+                })
+            }
         }
         binding.statBoxConcepts.setOnClickListener {
             switchTab(Tab.VOCABULARY)
         }
 
         val pickBook = View.OnClickListener {
+            binding.mainOverflowOverlay.visibility = View.GONE
             openDocumentLauncher.launch(
                 arrayOf(
                     "application/epub+zip",
@@ -286,18 +306,32 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnAddBook.setOnClickListener(pickBook)
         binding.btnEmptyAdd.setOnClickListener(pickBook)
-        binding.btnGoogleDrive.setOnClickListener {
+        binding.menuMainAddBook.setOnClickListener(pickBook)
+
+        val openDrive = View.OnClickListener {
+            binding.mainOverflowOverlay.visibility = View.GONE
             startActivity(Intent(this, DriveActivity::class.java))
         }
+        binding.btnGoogleDrive.setOnClickListener(openDrive)
+        binding.menuMainGoogleDrive.setOnClickListener(openDrive)
 
-        val scanClick = View.OnClickListener { checkPermissionAndScan() }
+        val scanClick = View.OnClickListener {
+            binding.mainOverflowOverlay.visibility = View.GONE
+            checkPermissionAndScan()
+        }
         binding.btnScanFolders.setOnClickListener(scanClick)
         binding.btnEmptyScan.setOnClickListener(scanClick)
+        binding.menuMainScanFolders.setOnClickListener(scanClick)
+
+        binding.btnClearSearch.setOnClickListener {
+            binding.searchEditText.setText("")
+        }
 
         binding.searchEditText.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 searchQuery = s?.toString()?.trim().orEmpty()
+                binding.btnClearSearch.visibility = if (searchQuery.isNotEmpty()) View.VISIBLE else View.GONE
                 if (searchQuery.isNotEmpty() && currentTab != Tab.LIBRARY) {
                     switchTab(Tab.LIBRARY)
                 } else {
@@ -306,66 +340,263 @@ class MainActivity : AppCompatActivity() {
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
+    }
 
-        binding.chipAll.setOnClickListener {
+    private fun setupKindleOverlays() {
+        // 1. Pull-down Quick Actions Shade
+        val quickShade = binding.root.findViewById<View>(R.id.kindleQuickShadeOverlay)
+        KindleQuickShadeHelper.bind(
+            activity = this,
+            overlayRoot = quickShade,
+            onDarkModeToggled = {
+                if (currentTab == Tab.SETTINGS) refreshSettingsTabUi()
+            },
+            onSyncRequested = {
+                if (auth.isSignedIn()) backupWhispersyncToDrive() else checkPermissionAndScan()
+            },
+            onAllSettingsRequested = {
+                switchTab(Tab.SETTINGS)
+            }
+        )
+        binding.topQuickShadeHandle.setOnClickListener {
+            closeLocalSheets()
+            KindleQuickShadeHelper.show(this, quickShade)
+        }
+
+        // 2. Top-Right Sharp Overflow Menu Card (⋮)
+        binding.btnMainOverflow.setOnClickListener {
+            val showing = binding.mainOverflowOverlay.visibility == View.VISIBLE
+            closeLocalSheets()
+            binding.mainOverflowOverlay.visibility = if (showing) View.GONE else View.VISIBLE
+        }
+        binding.mainOverflowOverlay.setOnClickListener {
+            binding.mainOverflowOverlay.visibility = View.GONE
+        }
+        binding.menuMainHuaweiCloud.setOnClickListener {
+            binding.mainOverflowOverlay.visibility = View.GONE
+            showHuaweiCloudQuickDialog()
+        }
+        binding.menuMainVocabulary.setOnClickListener {
+            binding.mainOverflowOverlay.visibility = View.GONE
+            switchTab(Tab.VOCABULARY)
+        }
+        binding.menuMainCollections.setOnClickListener {
+            binding.mainOverflowOverlay.visibility = View.GONE
+            showCreateCollectionDialog()
+        }
+        binding.menuMainSettings.setOnClickListener {
+            binding.mainOverflowOverlay.visibility = View.GONE
+            switchTab(Tab.SETTINGS)
+        }
+
+        // 3. Kindle Paperwhite Filters Bottom Sheet (Photo #3)
+        binding.btnFiltersClearAll.paintFlags = binding.btnFiltersClearAll.paintFlags or Paint.UNDERLINE_TEXT_FLAG
+        binding.btnOpenFiltersSheet.setOnClickListener {
+            closeLocalSheets()
+            refreshFiltersSheetUi()
+            binding.filtersSheetOverlay.visibility = View.VISIBLE
+        }
+        val hideFilters = View.OnClickListener { binding.filtersSheetOverlay.visibility = View.GONE }
+        binding.filtersBackdrop.setOnClickListener(hideFilters)
+        binding.filtersCloseChevron.setOnClickListener(hideFilters)
+
+        binding.btnFiltersClearAll.setOnClickListener {
+            clearAllFilters()
+            refreshFiltersSheetUi()
+        }
+        binding.pillStatusDownloaded.setOnClickListener {
+            statusFilter = StatusFilter.ALL
+            applyLibraryFilters()
+            refreshFiltersSheetUi()
+        }
+        binding.pillStatusUnread.setOnClickListener {
+            statusFilter = if (statusFilter == StatusFilter.UNREAD) StatusFilter.ALL else StatusFilter.UNREAD
+            applyLibraryFilters()
+            refreshFiltersSheetUi()
+        }
+        binding.pillStatusRead.setOnClickListener {
+            statusFilter = if (statusFilter == StatusFilter.READ) StatusFilter.ALL else StatusFilter.READ
+            applyLibraryFilters()
+            refreshFiltersSheetUi()
+        }
+        binding.pillTypeAll.setOnClickListener {
+            typeFilter = null
+            applyLibraryFilters()
+            refreshFiltersSheetUi()
+        }
+        binding.pillTypeEpub.setOnClickListener {
+            typeFilter = if (typeFilter == BookFormat.EPUB) null else BookFormat.EPUB
+            applyLibraryFilters()
+            refreshFiltersSheetUi()
+        }
+        binding.pillTypePdf.setOnClickListener {
+            typeFilter = if (typeFilter == BookFormat.PDF) null else BookFormat.PDF
+            applyLibraryFilters()
+            refreshFiltersSheetUi()
+        }
+        binding.pillTypeTxt.setOnClickListener {
+            typeFilter = if (typeFilter == BookFormat.TXT) null else BookFormat.TXT
+            applyLibraryFilters()
+            refreshFiltersSheetUi()
+        }
+
+        // 4. Kindle Paperwhite Sort & View Options Bottom Sheet (Photo #1)
+        binding.btnOpenSortSheet.setOnClickListener {
+            closeLocalSheets()
+            refreshSortSheetUi()
+            binding.sortSheetOverlay.visibility = View.VISIBLE
+        }
+        val hideSort = View.OnClickListener { binding.sortSheetOverlay.visibility = View.GONE }
+        binding.sortBackdrop.setOnClickListener(hideSort)
+        binding.sortCloseChevron.setOnClickListener(hideSort)
+
+        binding.pillSortRecent.setOnClickListener {
+            currentSort = Sort.RECENT
+            sortDescending = true
+            applyLibraryFilters()
+            refreshSortSheetUi()
+        }
+        binding.pillSortTitle.setOnClickListener {
+            currentSort = Sort.TITLE
+            sortDescending = false
+            applyLibraryFilters()
+            refreshSortSheetUi()
+        }
+        binding.pillSortAuthor.setOnClickListener {
+            currentSort = Sort.AUTHOR
+            sortDescending = false
+            applyLibraryFilters()
+            refreshSortSheetUi()
+        }
+        binding.pillSortAddedDate.setOnClickListener {
+            currentSort = Sort.ADDED_DATE
+            sortDescending = true
+            applyLibraryFilters()
+            refreshSortSheetUi()
+        }
+
+        binding.pillOrderAsc.setOnClickListener {
+            sortDescending = false
+            applyLibraryFilters()
+            refreshSortSheetUi()
+        }
+        binding.pillOrderDesc.setOnClickListener {
+            sortDescending = true
+            applyLibraryFilters()
+            refreshSortSheetUi()
+        }
+
+        binding.pillScopeAll.setOnClickListener {
             selectedCollectionId = null
             selectedCollectionName = null
-            updateCollectionButtonUi()
-            setFilter(Filter.ALL)
-        }
-        binding.chipEpub.setOnClickListener { setFilter(Filter.EPUB) }
-        binding.chipPdf.setOnClickListener { setFilter(Filter.PDF) }
-        binding.chipUnread.setOnClickListener { setFilter(Filter.UNREAD) }
-        binding.chipFinished.setOnClickListener { setFilter(Filter.FINISHED) }
-        binding.btnCollectionFilter.setOnClickListener { showCollectionsFilterDialog() }
-
-        binding.btnSort.setOnClickListener {
-            currentSort = when (currentSort) {
-                Sort.RECENT -> Sort.TITLE
-                Sort.TITLE -> Sort.AUTHOR
-                Sort.AUTHOR -> Sort.RECENT
-            }
-            binding.btnSort.text = when (currentSort) {
-                Sort.RECENT -> getString(R.string.sort_recent)
-                Sort.TITLE -> getString(R.string.sort_title)
-                Sort.AUTHOR -> getString(R.string.sort_author)
-            }
+            collectionBookIds = emptySet()
             applyLibraryFilters()
+            refreshSortSheetUi()
+        }
+        binding.pillScopeCollections.setOnClickListener {
+            binding.sortSheetOverlay.visibility = View.GONE
+            showCollectionsFilterDialog()
         }
 
-        binding.btnGridColumns.text = tr("${computeGridSpanCount()}'lü", "${computeGridSpanCount()}-Col")
-        binding.btnGridColumns.setOnClickListener {
-            val nextCols = if (computeGridSpanCount() == 3) 4 else 3
-            ReaderSettings.setLibraryGridColumns(this, nextCols)
-            binding.btnGridColumns.text = tr("${nextCols}'lü", "${nextCols}-Col")
-            if (!isGridMode) {
-                isGridMode = true
-                libraryAdapter.isGridMode = true
-                binding.btnToggleView.setImageResource(R.drawable.ic_list)
-            }
-            binding.libraryRecyclerView.layoutManager = GridLayoutManager(this, nextCols)
-            binding.homeRecentRecyclerView.layoutManager = GridLayoutManager(this, nextCols)
-            libraryAdapter.notifyDataSetChanged()
-            recentAdapter.notifyDataSetChanged()
+        binding.pillViewGrid3.setOnClickListener {
+            setLibraryViewMode(grid = true, cols = 3)
+            refreshSortSheetUi()
         }
+        binding.pillViewGrid4.setOnClickListener {
+            setLibraryViewMode(grid = true, cols = 4)
+            refreshSortSheetUi()
+        }
+        binding.pillViewList.setOnClickListener {
+            setLibraryViewMode(grid = false, cols = computeGridSpanCount())
+            refreshSortSheetUi()
+        }
+    }
 
-        binding.btnToggleView.setOnClickListener {
-            isGridMode = !isGridMode
-            libraryAdapter.isGridMode = isGridMode
-            binding.btnGridColumns.visibility = if (isGridMode) View.VISIBLE else View.GONE
-            binding.libraryRecyclerView.layoutManager = if (isGridMode) {
-                GridLayoutManager(this, computeGridSpanCount())
-            } else {
-                LinearLayoutManager(this)
-            }
-            binding.btnToggleView.setImageResource(
-                if (isGridMode) R.drawable.ic_list else R.drawable.ic_grid
-            )
+    private fun closeLocalSheets() {
+        binding.mainOverflowOverlay.visibility = View.GONE
+        binding.filtersSheetOverlay.visibility = View.GONE
+        binding.sortSheetOverlay.visibility = View.GONE
+    }
+
+    private fun clearAllFilters() {
+        statusFilter = StatusFilter.ALL
+        typeFilter = null
+        selectedCollectionId = null
+        selectedCollectionName = null
+        collectionBookIds = emptySet()
+        applyLibraryFilters()
+    }
+
+    private fun setLibraryViewMode(grid: Boolean, cols: Int) {
+        isGridMode = grid
+        ReaderSettings.setLibraryGridColumns(this, cols)
+        libraryAdapter.isGridMode = grid
+        binding.libraryRecyclerView.layoutManager = if (grid) {
+            GridLayoutManager(this, cols)
+        } else {
+            LinearLayoutManager(this)
         }
+        binding.libraryRecyclerView.setPadding(if (grid) 10 else 0, if (grid) 10 else 0, if (grid) 10 else 0, 18)
+        binding.homeRecentRecyclerView.layoutManager = GridLayoutManager(this, cols)
+        libraryAdapter.notifyDataSetChanged()
+        recentAdapter.notifyDataSetChanged()
+    }
+
+    private fun stylePill(tv: TextView, selected: Boolean) {
+        tv.setBackgroundResource(if (selected) R.drawable.bg_kindle_pill_selected else R.drawable.bg_kindle_pill_unselected)
+        tv.setTextColor(ContextCompat.getColor(this, if (selected) R.color.eink_white else R.color.eink_black))
+    }
+
+    private fun refreshFiltersSheetUi() {
+        val total = allBooks.size
+        val unreadCount = allBooks.count { !it.isFinished && it.progress < 1f }
+        val readCount = allBooks.count { it.isFinished }
+        val epubCount = allBooks.count { it.format == BookFormat.EPUB }
+        val pdfCount = allBooks.count { it.format == BookFormat.PDF }
+        val txtCount = allBooks.count { it.format == BookFormat.TXT }
+
+        binding.pillStatusDownloaded.text = tr("İndirilenler ($total)", "Downloaded ($total)")
+        binding.pillStatusUnread.text = tr("Okunmamış ($unreadCount)", "Unread ($unreadCount)")
+        binding.pillStatusRead.text = tr("Okunan ($readCount)", "Read ($readCount)")
+
+        binding.pillTypeAll.text = tr("Tümü ($total)", "All ($total)")
+        binding.pillTypeEpub.text = "EPUB ($epubCount)"
+        binding.pillTypePdf.text = "PDF ($pdfCount)"
+        binding.pillTypeTxt.text = tr("Belge/TXT ($txtCount)", "Documents ($txtCount)")
+
+        stylePill(binding.pillStatusDownloaded, statusFilter == StatusFilter.ALL)
+        stylePill(binding.pillStatusUnread, statusFilter == StatusFilter.UNREAD)
+        stylePill(binding.pillStatusRead, statusFilter == StatusFilter.READ)
+
+        stylePill(binding.pillTypeAll, typeFilter == null)
+        stylePill(binding.pillTypeEpub, typeFilter == BookFormat.EPUB)
+        stylePill(binding.pillTypePdf, typeFilter == BookFormat.PDF)
+        stylePill(binding.pillTypeTxt, typeFilter == BookFormat.TXT)
+    }
+
+    private fun refreshSortSheetUi() {
+        stylePill(binding.pillSortRecent, currentSort == Sort.RECENT)
+        stylePill(binding.pillSortTitle, currentSort == Sort.TITLE)
+        stylePill(binding.pillSortAuthor, currentSort == Sort.AUTHOR)
+        stylePill(binding.pillSortAddedDate, currentSort == Sort.ADDED_DATE)
+
+        stylePill(binding.pillOrderAsc, !sortDescending)
+        stylePill(binding.pillOrderDesc, sortDescending)
+
+        val hasCol = selectedCollectionId != null
+        binding.pillScopeCollections.text = if (hasCol) selectedCollectionName else tr("Koleksiyonlar", "Collections")
+        stylePill(binding.pillScopeAll, !hasCol)
+        stylePill(binding.pillScopeCollections, hasCol)
+
+        val cols = computeGridSpanCount()
+        stylePill(binding.pillViewGrid3, isGridMode && cols == 3)
+        stylePill(binding.pillViewGrid4, isGridMode && cols == 4)
+        stylePill(binding.pillViewList, !isGridMode)
     }
 
     private fun switchTab(tab: Tab) {
         currentTab = tab
+        closeLocalSheets()
         val showSearchTopBar = (tab == Tab.HOME || tab == Tab.LIBRARY)
         binding.mainTopBarWrapper.visibility = if (showSearchTopBar) View.VISIBLE else View.GONE
 
@@ -409,9 +640,7 @@ class MainActivity : AppCompatActivity() {
         vocabFilterMode = mode
         val tabs = listOf(binding.tabMainVocabLearning, binding.tabMainVocabMastered, binding.tabMainVocabAll)
         tabs.forEachIndexed { idx, tv ->
-            val sel = idx == mode
-            tv.setBackgroundResource(if (sel) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected)
-            tv.setTextColor(ContextCompat.getColor(this, if (sel) R.color.eink_white else R.color.eink_black))
+            stylePill(tv, idx == mode)
         }
         applyVocabFilter()
     }
@@ -523,7 +752,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // --- AYARLAR TAB LOGIC ---
+    // --- AYARLAR TAB LOGIC (Kindle Paperwhite Two-Line Rows & Capsule Switches) ---
 
     private fun setupSettingsListeners() {
         binding.mainRowHomeLauncherMode.setOnClickListener {
@@ -534,11 +763,6 @@ class MainActivity : AppCompatActivity() {
             val next = !BootStartupManager.isAutoStartOnBootEnabled(this)
             BootStartupManager.setAutoStartOnBootEnabled(this, next)
             refreshSettingsTabUi()
-            Toast.makeText(
-                this,
-                if (next) "Cihaz açılışında otomatik başlatma açıldı" else "Açılışta otomatik başlatma kapatıldı",
-                Toast.LENGTH_SHORT
-            ).show()
         }
 
         binding.mainRowOpenLastBookOnBoot.setOnClickListener {
@@ -630,123 +854,77 @@ class MainActivity : AppCompatActivity() {
         binding.mainRowPersonalInfo.setOnClickListener { showPersonalInfoDialog() }
     }
 
+    private fun setKindleSwitch(view: View, checked: Boolean) {
+        view.setBackgroundResource(if (checked) R.drawable.bg_kindle_switch_on else R.drawable.bg_kindle_switch_off)
+    }
+
     private fun refreshSettingsTabUi() {
         val isDefaultHome = BootStartupManager.isCurrentDefaultHomeApp(this)
         val isAliasEnabled = BootStartupManager.isHomeLauncherAliasEnabled(this)
-        binding.mainRowHomeLauncherMode.text = when {
-            isDefaultHome -> tr(
-                "Kindle Ana Ekran Modu: Etkin (Açılışta 0 sn gecikmeyle doğrudan açılır)",
-                "Kindle Home Launcher Mode: Active (Opens instantly on boot)"
-            )
-            isAliasEnabled -> tr(
-                "Kindle Ana Ekran Modu: Seçime Hazır (Varsayılan yapmak için dokunun)",
-                "Kindle Home Launcher Mode: Ready (Tap to select as Default Home)"
-            )
-            else -> tr(
-                "Kindle Ana Ekran Modu: Kapalı (Varsayılan Ana Ekran yapmak için dokunun)",
-                "Kindle Home Launcher Mode: Off (Tap to set as Default Home)"
-            )
+        binding.subHomeLauncherMode.text = when {
+            isDefaultHome -> tr("Etkin — açılışta doğrudan başlar.", "Active — launches directly as Default Home.")
+            isAliasEnabled -> tr("Seçime hazır — varsayılan yapmak için dokunun.", "Ready — tap to select as Default Home.")
+            else -> tr("Tableti doğrudan e-okuyucu başlangıç ekranı olarak kullanın.", "Use your tablet as a dedicated e-reader home screen.")
         }
 
-        val bootAuto = BootStartupManager.isAutoStartOnBootEnabled(this)
-        binding.mainRowBootAutoStart.text = tr(
-            "Cihaz Açılışında Otomatik Başlat: ${if (bootAuto) "Açık" else "Kapalı"}",
-            "Auto-Start on Device Boot: ${if (bootAuto) "On" else "Off"}"
-        )
-
-        val openLastBook = BootStartupManager.isOpenLastBookOnBootEnabled(this)
-        binding.mainRowOpenLastBookOnBoot.text = tr(
-            "Açılışta Son Okunan Kitaptan Devam Et: ${if (openLastBook) "Açık" else "Kapalı"}",
-            "Resume Last Book on Boot: ${if (openLastBook) "On" else "Off"}"
-        )
+        setKindleSwitch(binding.switchBootAutoStart, BootStartupManager.isAutoStartOnBootEnabled(this))
+        setKindleSwitch(binding.switchOpenLastBook, BootStartupManager.isOpenLastBookOnBootEnabled(this))
 
         val overlayOk = BootStartupManager.hasOverlayPermission(this)
         val accessOk = BootStartupManager.isBootAccessibilityServiceEnabled(this)
-        binding.mainBtnBootPermissions.text = when {
-            overlayOk && accessOk -> tr(
-                "✓ Kesin Açılış Servisi ve İzinler Hazır",
-                "✓ Boot Service & Permissions Ready"
-            )
-            else -> tr(
-                "⚙ Açılışta Başlatma İzinlerini Tamamla (Dokunun)",
-                "⚙ Complete Boot Auto-Start Permissions (Tap)"
-            )
+        binding.mainBtnBootPermissions.text = if (overlayOk && accessOk) {
+            tr("✓ Kesin Açılış Servisi ve İzinler Hazır", "✓ Boot Service & Permissions Ready")
+        } else {
+            tr("⚙ Açılışta Başlatma İzinlerini Tamamla", "⚙ Complete Boot Auto-Start Permissions")
         }
 
         val langMode = LocaleHelper.getLanguageMode(this)
         val langLabel = when (langMode) {
             LocaleHelper.LANG_TR -> "Türkçe"
             LocaleHelper.LANG_EN -> "English"
-            else -> tr("Sistem Varsayılanı (Türkçe)", "System Default (English)")
+            else -> tr("Sistem (Türkçe)", "System (English)")
         }
-        binding.mainRowAppLanguage.text = tr(
-            "Uygulama Dili (Language): $langLabel",
-            "App Language (Dil): $langLabel"
-        )
+        binding.valAppLanguage.text = "$langLabel  ›"
 
         val s = ReaderSettings.load(this)
         val refreshLabel = when (s.pageRefreshEvery) {
-            1 -> tr("Her Sayfada", "Every Page")
-            5 -> tr("Her 5 Sayfada Bir", "Every 5 Pages")
+            1 -> tr("Her sayfa", "Every page")
+            5 -> tr("5 sayfa", "5 pages")
             else -> tr("Kapalı", "Off")
         }
-        binding.mainRowPageRefresh.text = tr(
-            "Tam Ekran E-Ink Yenileme (Page Refresh): $refreshLabel",
-            "Full-Screen E-Ink Refresh: $refreshLabel"
-        )
-        binding.mainRowShowClock.text = tr(
-            "Okurken Saati Göster: ${if (s.showClock) "Açık" else "Kapalı"}",
-            "Show Clock While Reading: ${if (s.showClock) "On" else "Off"}"
-        )
-        binding.mainRowPdfScrollMode.text = if (ReaderSettings.isPdfVerticalScroll(this)) {
-            tr(
-                "PDF Okuma Modu: Sürekli Dikey Kaydırma + Sağ/Sol Tık",
-                "PDF Reading Mode: Continuous Scroll + Side Tap"
-            )
-        } else {
-            tr(
-                "PDF Okuma Modu: Tek Sayfa (Kaydır / Sağ-Sol Tık)",
-                "PDF Reading Mode: Single Page (Swipe / Side Tap)"
-            )
-        }
-        binding.mainRowPdfStylusDefault.text = if (ReaderSettings.isPdfStylusActive(this)) {
-            tr("PDF Kalem Modu (M-Pencil): Varsayılan Açık", "PDF Stylus Mode (M-Pencil): Default On")
-        } else {
-            tr(
-                "PDF Kalem Modu (M-Pencil): Varsayılan Kapalı (Okurken açılabilir)",
-                "PDF Stylus Mode (M-Pencil): Default Off (Can be enabled while reading)"
-            )
-        }
+        binding.valPageRefresh.text = "$refreshLabel  ›"
+
+        setKindleSwitch(binding.switchShowClock, s.showClock)
+        setKindleSwitch(binding.switchPdfScroll, ReaderSettings.isPdfVerticalScroll(this))
+        setKindleSwitch(binding.switchPdfStylus, ReaderSettings.isPdfStylusActive(this))
+
         val themeLabel = when (s.theme) {
-            ReaderSettings.THEME_WARM -> tr("Yumuşak", "Warm")
-            ReaderSettings.THEME_DARK -> tr("Koyu (Dark Mode)", "Dark Mode")
+            ReaderSettings.THEME_WARM -> tr("Sıcak", "Warm")
+            ReaderSettings.THEME_DARK -> tr("Koyu", "Dark")
             else -> tr("Beyaz", "Light")
         }
-        binding.mainRowDarkThemeQuick.text = tr("Okuma Teması: $themeLabel", "Reading Theme: $themeLabel")
+        binding.valReadingTheme.text = "$themeLabel  ›"
 
         val pin = ReaderSettings.getAppPin(this)
-        binding.mainRowPasscode.text = if (pin.isEmpty()) {
-            tr("Açılış Şifresi (PIN): Kapalı", "App Passcode (PIN): Off")
+        binding.subPasscode.text = if (pin.isEmpty()) {
+            tr("PIN kilidi kapalı.", "Device PIN is currently off.")
         } else {
-            tr(
-                "Açılış Şifresi (PIN): Etkin (Kaldırmak/Değiştirmek için dokunun)",
-                "App Passcode (PIN): Active (Tap to change/remove)"
-            )
+            tr("PIN kilidi etkin — değiştirmek veya kaldırmak için dokunun.", "Device PIN active — tap to change or remove.")
         }
 
         val owner = ReaderSettings.getOwnerInfo(this)
-        binding.mainRowPersonalInfo.text = if (owner.isBlank()) {
-            tr("Kişisel İletişim Bilgisi (Personal Info): Girilmedi", "Personal Contact Info: Not Set")
+        binding.subPersonalInfo.text = if (owner.isBlank()) {
+            tr("Cihaz sahibi adını ve iletişim notunu düzenleyin.", "Set owner name and contact info displayed on your reader.")
         } else {
-            tr("Kişisel Bilgi: $owner", "Personal Info: $owner")
+            owner
         }
 
         val booksDirSize = dirSizeBytes(File(filesDir, "books"))
         val cacheDirSize = dirSizeBytes(File(filesDir, "epub_cache"))
         val bookCount = db.getAllBooks().size
         binding.mainTxtStorageSummary.text = tr(
-            "Kitaplıktaki Kitap: $bookCount · İndirilen Kitaplar: ${formatSize(booksDirSize)} · EPUB Önbelleği: ${formatSize(cacheDirSize)}",
-            "Books in Library: $bookCount · Downloaded Books: ${formatSize(booksDirSize)} · EPUB Cache: ${formatSize(cacheDirSize)}"
+            "$bookCount kitap · İndirilenler: ${formatSize(booksDirSize)} · Önbellek: ${formatSize(cacheDirSize)}",
+            "$bookCount books · Downloaded: ${formatSize(booksDirSize)} · Cache: ${formatSize(cacheDirSize)}"
         )
 
         val stat = StatFs(filesDir.absolutePath)
@@ -755,11 +933,12 @@ class MainActivity : AppCompatActivity() {
             tr("\nSon Açılış Kaydı: $diag", "\nLast Boot Event: $diag")
         } else ""
         val appTitle = getString(R.string.app_name)
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
         binding.mainTxtDeviceInfo.text = tr(
-            "Cihaz: ${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT})\n" +
-                "Boş Alan: ${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · Uygulama: $appTitle v1.8$diagLine",
-            "Device: ${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT})\n" +
-                "Free Space: ${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · App: $appTitle v1.8$diagLine"
+            "${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT}) · " +
+                "Boş Alan: ${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · $appTitle v$version$diagLine",
+            "${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT}) · " +
+                "Free Space: ${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · $appTitle v$version$diagLine"
         )
     }
 
@@ -1225,13 +1404,13 @@ class MainActivity : AppCompatActivity() {
     private fun showPersonalInfoDialog() {
         val input = EditText(this).apply {
             setText(ReaderSettings.getOwnerInfo(this@MainActivity))
-            hint = "Ad Soyad / E-posta / Telefon"
+            hint = "Ad Soyad (ör. Enes'in Kindle'ı) / İletişim"
             minLines = 2
             setPadding(36, 24, 36, 24)
         }
         AlertDialog.Builder(this)
             .setTitle("Kişisel İletişim Bilgisi")
-            .setMessage("Cihaz kaybolursa bulan kişinin göreceği iletişim notu:")
+            .setMessage("Hızlı ayarlar menüsünde ve ana ekran altında görünecek cihaz adı / iletişim notu:")
             .setView(input)
             .setPositiveButton("Kaydet") { _, _ ->
                 ReaderSettings.setOwnerInfo(this, input.text.toString())
@@ -1258,58 +1437,25 @@ class MainActivity : AppCompatActivity() {
 
     // --- HOME & LIBRARY LOGIC ---
 
-    private fun setFilter(filter: Filter) {
-        currentFilter = filter
-        val chips = mapOf(
-            Filter.ALL to binding.chipAll,
-            Filter.EPUB to binding.chipEpub,
-            Filter.PDF to binding.chipPdf,
-            Filter.UNREAD to binding.chipUnread,
-            Filter.FINISHED to binding.chipFinished
-        )
-        chips.forEach { (f, view) ->
-            val selected = f == filter
-            view.setBackgroundResource(
-                if (selected) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected
-            )
-            view.setTextColor(
-                ContextCompat.getColor(this, if (selected) R.color.eink_white else R.color.eink_black)
-            )
-        }
-        applyLibraryFilters()
-    }
-
-    private fun updateCollectionButtonUi() {
-        val active = selectedCollectionId != null
-        binding.btnCollectionFilter.text = if (active) "📁 $selectedCollectionName" else tr("Koleksiyonlar", "Collections")
-        binding.btnCollectionFilter.setBackgroundResource(
-            if (active) R.drawable.bg_eink_chip_selected else R.drawable.bg_eink_chip_unselected
-        )
-        binding.btnCollectionFilter.setTextColor(
-            ContextCompat.getColor(this, if (active) R.color.eink_white else R.color.eink_black)
-        )
-    }
-
     private fun showCollectionsFilterDialog() {
         val collections = db.getCollections()
         val items = mutableListOf(
-            "Tüm Koleksiyonlar (Filtreyi Temizle)",
-            "+ Yeni Koleksiyon Oluştur"
+            tr("Tüm Kitaplar (Koleksiyon Filtresini Kaldır)", "All Books (Clear Collection Filter)"),
+            tr("+ Yeni Koleksiyon Oluştur", "+ Create New Collection")
         )
         collections.forEach { c ->
             val count = db.getBookIdsInCollection(c.id).size
-            items.add("📁 ${c.name} ($count)")
+            items.add("📚 ${c.name} ($count)")
         }
 
         AlertDialog.Builder(this)
-            .setTitle("Koleksiyonlar")
+            .setTitle(tr("Koleksiyonlar", "Collections"))
             .setItems(items.toTypedArray()) { _, which ->
                 when (which) {
                     0 -> {
                         selectedCollectionId = null
                         selectedCollectionName = null
                         collectionBookIds = emptySet()
-                        updateCollectionButtonUi()
                         applyLibraryFilters()
                     }
                     1 -> showCreateCollectionDialog()
@@ -1318,16 +1464,15 @@ class MainActivity : AppCompatActivity() {
                         selectedCollectionId = chosen.id
                         selectedCollectionName = chosen.name
                         collectionBookIds = db.getBookIdsInCollection(chosen.id)
-                        updateCollectionButtonUi()
                         applyLibraryFilters()
                     }
                 }
             }
-            .setNeutralButton("Koleksiyon Sil") { _, _ ->
+            .setNeutralButton(tr("Koleksiyon Sil", "Delete Collection")) { _, _ ->
                 if (collections.isEmpty()) return@setNeutralButton
                 val names = collections.map { it.name }.toTypedArray()
                 AlertDialog.Builder(this)
-                    .setTitle("Silinecek Koleksiyon")
+                    .setTitle(tr("Silinecek Koleksiyon", "Delete Collection"))
                     .setItems(names) { _, idx ->
                         val del = collections[idx]
                         db.deleteCollection(del.id)
@@ -1335,7 +1480,6 @@ class MainActivity : AppCompatActivity() {
                             selectedCollectionId = null
                             selectedCollectionName = null
                             collectionBookIds = emptySet()
-                            updateCollectionButtonUi()
                         }
                         applyLibraryFilters()
                     }
@@ -1346,21 +1490,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCreateCollectionDialog(onCreated: (() -> Unit)? = null) {
         val input = EditText(this).apply {
-            hint = "Koleksiyon adı (ör. Roman, Tarih, İş)"
+            hint = "Koleksiyon adı (ör. Klasikler, Felsefe, İş)"
             setPadding(36, 24, 36, 24)
         }
         AlertDialog.Builder(this)
-            .setTitle("Yeni Koleksiyon")
+            .setTitle(tr("Yeni Koleksiyon", "New Collection"))
             .setView(input)
-            .setPositiveButton("Oluştur") { _, _ ->
+            .setPositiveButton(tr("Oluştur", "Create")) { _, _ ->
                 val name = input.text.toString().trim()
                 if (name.isNotEmpty()) {
                     db.createCollection(name)
-                    Toast.makeText(this, "\"$name\" koleksiyonu oluşturuldu", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "\"$name\" oluşturuldu", Toast.LENGTH_SHORT).show()
                     onCreated?.invoke()
                 }
             }
-            .setNegativeButton("İptal", null)
+            .setNegativeButton(tr("İptal", "Cancel"), null)
             .show()
     }
 
@@ -1375,15 +1519,15 @@ class MainActivity : AppCompatActivity() {
         val checked = BooleanArray(collections.size) { idx -> collections[idx].id in assigned }
 
         AlertDialog.Builder(this)
-            .setTitle("Koleksiyonlara Ata: ${book.title}")
+            .setTitle("${tr("Koleksiyonlar", "Collections")}: ${book.title}")
             .setMultiChoiceItems(names, checked) { _, which, isChecked ->
                 db.assignBookToCollection(book.id, collections[which].id, isChecked)
             }
-            .setPositiveButton("Tamam") { _, _ ->
+            .setPositiveButton(tr("Tamam", "OK")) { _, _ ->
                 selectedCollectionId?.let { collectionBookIds = db.getBookIdsInCollection(it) }
                 applyLibraryFilters()
             }
-            .setNeutralButton("+ Yeni Koleksiyon") { _, _ ->
+            .setNeutralButton(tr("+ Yeni Koleksiyon", "+ New Collection")) { _, _ ->
                 showCreateCollectionDialog { showAssignCollectionsDialog(book) }
             }
             .show()
@@ -1413,9 +1557,30 @@ class MainActivity : AppCompatActivity() {
             binding.statHighlights.text = summary.highlightCount.toString()
             binding.statConcepts.text = summary.vocabCount.toString()
             renderHome()
+            updateCenterActiveBookThumb()
             applyLibraryFilters()
             maybeOpenLastBookAfterBoot()
         }
+    }
+
+    private fun updateCenterActiveBookThumb() {
+        val activeBook = allBooks.firstOrNull { it.lastReadAt > 0 } ?: allBooks.firstOrNull()
+        if (activeBook == null) {
+            binding.btnCenterActiveBook.visibility = View.GONE
+            return
+        }
+        binding.btnCenterActiveBook.visibility = View.VISIBLE
+        val bmp = activeBook.coverPath?.let { BitmapFactory.decodeFile(it) }
+        if (bmp != null) {
+            binding.centerActiveBookCover.setImageBitmap(bmp)
+            binding.centerActiveBookCover.visibility = View.VISIBLE
+            binding.centerActiveBookFallback.visibility = View.GONE
+        } else {
+            binding.centerActiveBookCover.visibility = View.GONE
+            binding.centerActiveBookFallback.text = activeBook.title
+            binding.centerActiveBookFallback.visibility = View.VISIBLE
+        }
+        binding.btnCenterActiveBook.setOnClickListener { openBook(activeBook) }
     }
 
     private fun maybeOpenLastBookAfterBoot() {
@@ -1447,11 +1612,11 @@ class MainActivity : AppCompatActivity() {
         val heroBook = allBooks.firstOrNull { it.lastReadAt > 0 } ?: allBooks.first()
         binding.heroTitle.text = heroBook.title
         binding.heroAuthor.text = heroBook.author
-        binding.heroFormatBadge.text = heroBook.format.label
+        binding.heroFormatBadge.text = "${tr("Belge", "Document")} · ${heroBook.format.label}"
         val pct = heroBook.progress.toInt().coerceIn(0, 100)
         binding.heroProgressBar.progress = pct
         binding.heroProgressText.text = if (heroBook.isFinished) {
-            tr("Tamamlandı", "Completed")
+            tr("Okundu", "Read")
         } else {
             tr("%$pct okundu", "$pct% read")
         }
@@ -1475,6 +1640,11 @@ class MainActivity : AppCompatActivity() {
         recentAdapter.submitList(recent)
     }
 
+    private fun extractAuthorSurname(author: String): String {
+        val parts = author.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        return (parts.lastOrNull() ?: author).lowercase()
+    }
+
     private fun applyLibraryFilters() {
         var filtered = allBooks
         if (selectedCollectionId != null) {
@@ -1486,22 +1656,47 @@ class MainActivity : AppCompatActivity() {
                 it.title.lowercase().contains(q) || it.author.lowercase().contains(q)
             }
         }
-        filtered = when (currentFilter) {
-            Filter.ALL -> filtered
-            Filter.EPUB -> filtered.filter { it.format == BookFormat.EPUB }
-            Filter.PDF -> filtered.filter { it.format == BookFormat.PDF }
-            Filter.UNREAD -> filtered.filter { !it.isFinished && it.progress < 1f }
-            Filter.FINISHED -> filtered.filter { it.isFinished }
+        filtered = when (statusFilter) {
+            StatusFilter.ALL -> filtered
+            StatusFilter.UNREAD -> filtered.filter { !it.isFinished && it.progress < 1f }
+            StatusFilter.READ -> filtered.filter { it.isFinished }
         }
-        filtered = when (currentSort) {
-            Sort.RECENT -> filtered.sortedByDescending { maxOf(it.lastReadAt, it.addedAt) }
-            Sort.TITLE -> filtered.sortedBy { it.title.lowercase() }
-            Sort.AUTHOR -> filtered.sortedBy { it.author.lowercase() }
+        if (typeFilter != null) {
+            filtered = filtered.filter { it.format == typeFilter }
         }
 
-        libraryAdapter.submitList(filtered)
-        binding.libraryEmptyText.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
-        binding.libraryRecyclerView.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
+        val sortedAsc = when (currentSort) {
+            Sort.RECENT -> filtered.sortedBy { maxOf(it.lastReadAt, it.addedAt) }
+            Sort.TITLE -> filtered.sortedBy { it.title.lowercase() }
+            Sort.AUTHOR -> filtered.sortedWith(compareBy({ extractAuthorSurname(it.author) }, { it.title.lowercase() }))
+            Sort.ADDED_DATE -> filtered.sortedBy { it.addedAt }
+        }
+        val finalSorted = if (sortDescending) sortedAsc.reversed() else sortedAsc
+
+        // Update active filter count badge & sort summary in Library sub-toolbar
+        val activeLabels = mutableListOf<String>()
+        if (statusFilter == StatusFilter.UNREAD) activeLabels.add(tr("Okunmamış", "Unread"))
+        if (statusFilter == StatusFilter.READ) activeLabels.add(tr("Okunan", "Read"))
+        typeFilter?.let { activeLabels.add(it.label) }
+        selectedCollectionName?.let { activeLabels.add(it) }
+
+        if (activeLabels.isNotEmpty()) {
+            binding.txtActiveFilterBadge.text = "${activeLabels.size} · ${activeLabels.joinToString(", ")}"
+            binding.txtActiveFilterBadge.visibility = View.VISIBLE
+        } else {
+            binding.txtActiveFilterBadge.visibility = View.GONE
+        }
+
+        binding.txtActiveSortSummary.text = when (currentSort) {
+            Sort.RECENT -> tr("Son Okunan", "Most recent")
+            Sort.TITLE -> tr("Başlık", "Title")
+            Sort.AUTHOR -> tr("Yazar", "Author")
+            Sort.ADDED_DATE -> tr("Eklenme", "Date added")
+        }
+
+        libraryAdapter.submitList(finalSorted)
+        binding.libraryEmptyText.visibility = if (finalSorted.isEmpty()) View.VISIBLE else View.GONE
+        binding.libraryRecyclerView.visibility = if (finalSorted.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun checkPermissionAndScan() {
@@ -1542,7 +1737,7 @@ class MainActivity : AppCompatActivity() {
         val markLabel = if (book.isFinished) {
             tr("Okunmadı Olarak İşaretle", "Mark as Unread")
         } else {
-            tr("Okundu Olarak İşaretle", "Mark as Finished")
+            tr("Okundu Olarak İşaretle", "Mark as Read")
         }
         val isPdf = book.format == BookFormat.PDF
         val optionsList = mutableListOf(tr("Kitabı Aç", "Open Book"))
@@ -1675,8 +1870,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private enum class Tab { HOME, LIBRARY, VOCABULARY, SETTINGS }
-    private enum class Filter { ALL, EPUB, PDF, UNREAD, FINISHED }
-    private enum class Sort { RECENT, TITLE, AUTHOR }
+    private enum class StatusFilter { ALL, UNREAD, READ }
+    private enum class Sort { RECENT, TITLE, AUTHOR, ADDED_DATE }
 
     companion object {
         private var coldBootChecked = false

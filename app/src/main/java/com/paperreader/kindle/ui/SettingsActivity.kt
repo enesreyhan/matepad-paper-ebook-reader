@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.paperreader.kindle.R
 import com.paperreader.kindle.data.LibraryDatabase
 import com.paperreader.kindle.databinding.ActivitySettingsBinding
 import com.paperreader.kindle.drive.DriveApiClient
@@ -98,49 +99,49 @@ class SettingsActivity : AppCompatActivity() {
         binding.rowPersonalInfo.setOnClickListener { showPersonalInfoDialog() }
     }
 
+    private fun tr(trText: String, enText: String): String = LocaleHelper.t(this, trText, enText)
+
     private fun refreshUi() {
         val refreshLabel = when (settings.pageRefreshEvery) {
-            1 -> "Her Sayfada"
-            5 -> "Her 5 Sayfada Bir"
-            else -> "Kapalı"
+            1 -> tr("Her sayfa", "Every page")
+            5 -> tr("5 sayfa", "5 pages")
+            else -> tr("Kapalı", "Off")
         }
-        binding.rowPageRefresh.text = "Tam Ekran E-Ink Yenileme (Page Refresh): $refreshLabel"
-        binding.rowShowClock.text = "Okurken Saati Göster: ${if (settings.showClock) "Açık" else "Kapalı"}"
+        binding.valPageRefresh.text = "$refreshLabel  ›"
+        binding.switchShowClock.setBackgroundResource(
+            if (settings.showClock) R.drawable.bg_kindle_switch_on else R.drawable.bg_kindle_switch_off
+        )
         val themeLabel = when (settings.theme) {
-            ReaderSettings.THEME_WARM -> "Yumuşak"
-            ReaderSettings.THEME_DARK -> "Koyu (Dark Mode)"
-            else -> "Beyaz"
+            ReaderSettings.THEME_WARM -> tr("Sıcak", "Warm")
+            ReaderSettings.THEME_DARK -> tr("Koyu", "Dark")
+            else -> tr("Beyaz", "Light")
         }
-        binding.rowDarkThemeQuick.text = "Okuma Teması: $themeLabel"
+        binding.valReadingTheme.text = "$themeLabel  ›"
 
-        val pin = ReaderSettings.getAppPin(this)
-        binding.rowPasscode.text = if (pin.isEmpty()) {
-            "Açılış Şifresi (PIN): Kapalı"
+        binding.subPasscode.text = if (ReaderSettings.getAppPin(this).isEmpty()) {
+            tr("PIN kilidi kapalı.", "Device PIN is currently off.")
         } else {
-            "Açılış Şifresi (PIN): Etkin (Kaldırmak/Değiştirmek için dokunun)"
+            tr("PIN kilidi etkin — değiştirmek veya kaldırmak için dokunun.", "Device PIN active — tap to change or remove.")
         }
 
-        val owner = ReaderSettings.getOwnerInfo(this)
-        binding.rowPersonalInfo.text = if (owner.isBlank()) {
-            "Kişisel İletişim Bilgisi (Personal Info): Girilmedi"
-        } else {
-            "Kişisel Bilgi: $owner"
+        binding.subPersonalInfo.text = ReaderSettings.getOwnerInfo(this).ifBlank {
+            tr("Cihaz sahibi adını ve iletişim notunu düzenleyin.", "Set owner name and contact info displayed on your reader.")
         }
 
-        // Storage summary
-        val booksDirSize = dirSizeBytes(File(filesDir, "books"))
-        val cacheDirSize = dirSizeBytes(File(filesDir, "epub_cache"))
+        val booksSize = formatSize(dirSizeBytes(File(filesDir, "books")))
+        val cacheSize = formatSize(dirSizeBytes(File(filesDir, "epub_cache")))
         val bookCount = db.getAllBooks().size
-        binding.txtStorageSummary.text =
-            "Kitaplıktaki Kitap: $bookCount · İndirilen Kitaplar: ${formatSize(booksDirSize)} · EPUB Önbelleği: ${formatSize(cacheDirSize)}"
+        binding.txtStorageSummary.text = tr(
+            "$bookCount kitap · İndirilenler: $booksSize · Önbellek: $cacheSize",
+            "$bookCount books · Downloaded: $booksSize · Cache: $cacheSize"
+        )
 
-        // Device info
         val stat = StatFs(filesDir.absolutePath)
-        val freeBytes = stat.availableBytes
-        val totalBytes = stat.totalBytes
+        val space = "${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)}"
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
         binding.txtDeviceInfo.text =
-            "Cihaz: ${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT})\n" +
-            "Boş Alan: ${formatSize(freeBytes)} / ${formatSize(totalBytes)} · Uygulama: E-Kitap Okuyucu v1.2"
+            "${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT}) · " +
+            "${tr("Boş Alan", "Free Space")}: $space · ${getString(R.string.app_name)} v$version"
     }
 
     private fun backupWhispersyncToDrive() {
