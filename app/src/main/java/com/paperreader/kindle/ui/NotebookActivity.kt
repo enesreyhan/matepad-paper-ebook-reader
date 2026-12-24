@@ -59,7 +59,7 @@ class NotebookActivity : AppCompatActivity() {
         setContentView(binding.root)
         LocaleHelper.localizeViewTree(binding.root)
 
-        db = LibraryDatabase(this)
+        db = LibraryDatabase.getInstance(this)
         auth = DriveAuthManager(this)
 
         val bookId = intent.getLongExtra(EXTRA_BOOK_ID, -1L)

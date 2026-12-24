@@ -56,6 +56,7 @@ class LibraryDatabase(context: Context) : SQLiteOpenHelper(
         )
         createV2Tables(db)
         createV3Tables(db)
+        createIndexes(db)
     }
 
     private fun createV2Tables(db: SQLiteDatabase) {
@@ -129,9 +130,17 @@ class LibraryDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
+    private fun createIndexes(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_bookmarks_book_pos ON bookmarks(book_id, chapter_index, page_index)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_highlights_book_chapter ON highlights(book_id, chapter_index)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_highlights_book_page ON highlights(book_id, page_index)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_pdf_strokes_book_page ON pdf_strokes(book_id, page_index)")
+    }
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
+        db.enableWriteAheadLogging()
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -146,6 +155,9 @@ class LibraryDatabase(context: Context) : SQLiteOpenHelper(
                 db.execSQL("ALTER TABLE highlights ADD COLUMN rects_json TEXT NOT NULL DEFAULT ''")
             } catch (_: Exception) {
             }
+        }
+        if (oldVersion < 5) {
+            createIndexes(db)
         }
     }
 
@@ -656,6 +668,15 @@ class LibraryDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "paper_reader.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
+
+        @Volatile
+        private var instance: LibraryDatabase? = null
+
+        fun getInstance(context: Context): LibraryDatabase {
+            return instance ?: synchronized(this) {
+                instance ?: LibraryDatabase(context.applicationContext).also { instance = it }
+            }
+        }
     }
 }

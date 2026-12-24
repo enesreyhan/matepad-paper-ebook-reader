@@ -44,7 +44,7 @@ class DriveActivity : AppCompatActivity() {
         LocaleHelper.localizeViewTree(binding.root)
 
         auth = DriveAuthManager(this)
-        db = LibraryDatabase(this)
+        db = LibraryDatabase.getInstance(this)
 
         adapter = DriveFileAdapter { item -> downloadDriveFile(item) }
         binding.driveRecyclerView.layoutManager = LinearLayoutManager(this)

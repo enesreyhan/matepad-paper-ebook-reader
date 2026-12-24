@@ -37,7 +37,7 @@ data class ReaderSettings(
         const val FONT_SERIF = "Georgia, 'Times New Roman', serif" // Bookerly
         const val FONT_BASKERVILLE = "Baskerville, 'Libre Baskerville', Georgia, serif"
         const val FONT_PALATINO = "'Palatino Linotype', Palatino, 'Book Antiqua', serif"
-        const val FONT_CAECILIA = "' Rockwell', 'Courier New', Georgia, serif"
+        const val FONT_CAECILIA = "'Rockwell', 'Courier New', Georgia, serif"
         const val FONT_SANS = "sans-serif" // Amazon Ember
         const val FONT_HELVETICA = "'Helvetica Neue', Helvetica, Arial, sans-serif"
         const val FONT_FUTURA = "Futura, 'Century Gothic', sans-serif-medium, sans-serif"

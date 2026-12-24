@@ -147,10 +147,11 @@ object BookImporter {
     }
 
     private fun uniqueDestFile(dir: File, fileName: String): File {
-        var candidate = File(dir, fileName)
+        val safeName = com.paperreader.kindle.drive.DriveApiClient.sanitizeFileName(fileName, "imported_book.epub")
+        var candidate = File(dir, safeName)
         if (!candidate.exists()) return candidate
-        val base = fileName.substringBeforeLast('.')
-        val ext = fileName.substringAfterLast('.', "")
+        val base = safeName.substringBeforeLast('.')
+        val ext = safeName.substringAfterLast('.', "")
         var i = 1
         while (candidate.exists()) {
             val name = if (ext.isEmpty()) "${base}_$i" else "${base}_$i.$ext"

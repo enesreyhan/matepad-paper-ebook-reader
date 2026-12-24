@@ -41,6 +41,15 @@ object DriveApiClient {
         }
     }
 
+    internal fun sanitizeFileName(raw: String, fallback: String): String {
+        val base = raw.substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace("..", "")
+            .replace(Regex("[\\u0000-\\u001F\\u007F]"), "")
+            .trim()
+        return base.ifEmpty { fallback }
+    }
+
     fun listEbooks(accessToken: String, searchText: String? = null): List<DriveFileItem> {
         val q = URLEncoder.encode(buildEbookQuery(searchText), "UTF-8")
         val fields = URLEncoder.encode("files(id,name,mimeType,size,modifiedTime)", "UTF-8")
@@ -53,11 +62,16 @@ object DriveApiClient {
             setRequestProperty("Authorization", "Bearer $accessToken")
         }
 
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream.bufferedReader().use { it.readText() }
-        if (code !in 200..299) {
-            throw IllegalStateException("Drive API hatası ($code): $text")
+        val text = try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("Drive API hatası ($code): $body")
+            }
+            body
+        } finally {
+            conn.disconnect()
         }
 
         val root = JSONObject(text)
@@ -91,28 +105,32 @@ object DriveApiClient {
             readTimeout = 60_000
             setRequestProperty("Authorization", "Bearer $accessToken")
         }
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            val err = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            throw IllegalStateException("İndirme hatası ($code): $err")
-        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val err = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                throw IllegalStateException("İndirme hatası ($code): $err")
+            }
 
-        val total = conn.contentLengthLong
-        destFile.parentFile?.mkdirs()
-        conn.inputStream.use { input ->
-            FileOutputStream(destFile).use { output ->
-                val buf = ByteArray(16 * 1024)
-                var downloaded = 0L
-                while (true) {
-                    val read = input.read(buf)
-                    if (read <= 0) break
-                    output.write(buf, 0, read)
-                    downloaded += read
-                    if (total > 0) {
-                        onProgress(((downloaded * 100) / total).toInt().coerceIn(0, 100))
+            val total = conn.contentLengthLong
+            destFile.parentFile?.mkdirs()
+            conn.inputStream.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    var downloaded = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                        downloaded += read
+                        if (total > 0) {
+                            onProgress(((downloaded * 100) / total).toInt().coerceIn(0, 100))
+                        }
                     }
                 }
             }
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -144,37 +162,46 @@ object DriveApiClient {
             connectTimeout = 20_000
             readTimeout = 60_000
         }
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            throw IllegalStateException("Dosya indirilemedi (HTTP $code). Dosyanın paylaşıma açık olduğundan emin olun.")
-        }
-        val contentType = conn.contentType.orEmpty().lowercase()
-        if (contentType.contains("text/html")) {
-            throw IllegalStateException("Dosya herkese açık değil veya onay sayfası döndü. Google hesabınızla giriş yapıp indirebilirsiniz.")
-        }
-
-        val disposition = conn.getHeaderField("Content-Disposition").orEmpty()
-        val parsedName = Regex("filename\\*?=(?:UTF-8'')?\"?([^\";]+)\"?")
-            .find(disposition)?.groupValues?.getOrNull(1)
-            ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
-            ?: fallbackName
-
-        booksDir.mkdirs()
-        var dest = File(booksDir, parsedName)
-        var i = 1
-        while (dest.exists()) {
-            val base = parsedName.substringBeforeLast('.')
-            val ext = parsedName.substringAfterLast('.', "")
-            dest = File(booksDir, if (ext.isEmpty()) "${base}_$i" else "${base}_$i.$ext")
-            i++
-        }
-
-        conn.inputStream.use { input ->
-            FileOutputStream(dest).use { output ->
-                input.copyTo(output)
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("Dosya indirilemedi (HTTP $code). Dosyanın paylaşıma açık olduğundan emin olun.")
             }
+            val contentType = conn.contentType.orEmpty().lowercase()
+            if (contentType.contains("text/html")) {
+                throw IllegalStateException("Dosya herkese açık değil veya onay sayfası döndü. Google hesabınızla giriş yapıp indirebilirsiniz.")
+            }
+
+            val disposition = conn.getHeaderField("Content-Disposition").orEmpty()
+            val parsedName = Regex("filename\\*?=(?:UTF-8'')?\"?([^\";]+)\"?")
+                .find(disposition)?.groupValues?.getOrNull(1)
+                ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+                ?: fallbackName
+            val safeName = sanitizeFileName(parsedName, fallbackName)
+
+            booksDir.mkdirs()
+            val canonicalDir = booksDir.canonicalPath + File.separator
+            var dest = File(booksDir, safeName)
+            var i = 1
+            while (dest.exists()) {
+                val base = safeName.substringBeforeLast('.')
+                val ext = safeName.substringAfterLast('.', "")
+                dest = File(booksDir, if (ext.isEmpty()) "${base}_$i" else "${base}_$i.$ext")
+                i++
+            }
+            if (!dest.canonicalPath.startsWith(canonicalDir)) {
+                throw IllegalArgumentException("Geçersiz dosya adı.")
+            }
+
+            conn.inputStream.use { input ->
+                FileOutputStream(dest).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            dest
+        } finally {
+            conn.disconnect()
         }
-        return dest
     }
 
     fun listFolders(accessToken: String, parentId: String = "root"): List<DriveFolder> {
@@ -190,11 +217,16 @@ object DriveApiClient {
             readTimeout = 15_000
             setRequestProperty("Authorization", "Bearer $accessToken")
         }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream.bufferedReader().use { it.readText() }
-        if (code !in 200..299) {
-            throw IllegalStateException("Klasörler listelenemedi ($code): $text")
+        val text = try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("Klasörler listelenemedi ($code): $body")
+            }
+            body
+        } finally {
+            conn.disconnect()
         }
         val arr = JSONObject(text).optJSONArray("files") ?: return emptyList()
         val list = mutableListOf<DriveFolder>()
@@ -220,12 +252,17 @@ object DriveApiClient {
             setRequestProperty("Authorization", "Bearer $accessToken")
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         }
-        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream.bufferedReader().use { it.readText() }
-        if (code !in 200..299) {
-            throw IllegalStateException("Klasör oluşturulamadı ($code): $text")
+        val text = try {
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("Klasör oluşturulamadı ($code): $body")
+            }
+            body
+        } finally {
+            conn.disconnect()
         }
         val obj = JSONObject(text)
         return DriveFolder(id = obj.getString("id"), name = obj.getString("name"))
@@ -263,14 +300,18 @@ object DriveApiClient {
             setRequestProperty("Authorization", "Bearer $accessToken")
             setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
         }
-        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream.bufferedReader().use { it.readText() }
-        if (code !in 200..299) {
-            throw IllegalStateException("Yükleme hatası ($code): $text")
+        return try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("Yükleme hatası ($code): $text")
+            }
+            JSONObject(text).optString("id", "")
+        } finally {
+            conn.disconnect()
         }
-        return JSONObject(text).optString("id", "")
     }
 
     fun uploadBinaryFile(
@@ -298,21 +339,25 @@ object DriveApiClient {
             setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
         }
 
-        conn.outputStream.use { out ->
-            val header = "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n" +
-                "--$boundary\r\nContent-Type: $mimeType\r\n\r\n"
-            out.write(header.toByteArray(Charsets.UTF_8))
-            sourceFile.inputStream().use { it.copyTo(out) }
-            out.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
-        }
+        return try {
+            conn.outputStream.use { out ->
+                val header = "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n" +
+                    "--$boundary\r\nContent-Type: $mimeType\r\n\r\n"
+                out.write(header.toByteArray(Charsets.UTF_8))
+                sourceFile.inputStream().use { it.copyTo(out) }
+                out.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
+            }
 
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream.bufferedReader().use { it.readText() }
-        if (code !in 200..299) {
-            throw IllegalStateException("Dosya yükleme hatası ($code): $text")
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("Dosya yükleme hatası ($code): $text")
+            }
+            JSONObject(text).optString("id", "")
+        } finally {
+            conn.disconnect()
         }
-        return JSONObject(text).optString("id", "")
     }
 
     fun formatMyClippingsTxt(
@@ -348,10 +393,14 @@ object DriveApiClient {
             readTimeout = 15_000
             setRequestProperty("Authorization", "Bearer $accessToken")
         }
-        if (conn.responseCode !in 200..299) return null
-        val text = conn.inputStream.bufferedReader().use { it.readText() }
-        val arr = JSONObject(text).optJSONArray("files") ?: return null
-        return if (arr.length() > 0) arr.getJSONObject(0).getString("id") else null
+        return try {
+            if (conn.responseCode !in 200..299) return null
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val arr = JSONObject(text).optJSONArray("files") ?: return null
+            if (arr.length() > 0) arr.getJSONObject(0).getString("id") else null
+        } finally {
+            conn.disconnect()
+        }
     }
 
     fun downloadTextContent(accessToken: String, fileId: String): String {
@@ -362,13 +411,17 @@ object DriveApiClient {
             readTimeout = 30_000
             setRequestProperty("Authorization", "Bearer $accessToken")
         }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream.bufferedReader().use { it.readText() }
-        if (code !in 200..299) {
-            throw IllegalStateException("Yedek okunamadı ($code): $text")
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("Yedek okunamadı ($code): $text")
+            }
+            text
+        } finally {
+            conn.disconnect()
         }
-        return text
     }
 
     fun formatHighlightsMarkdown(

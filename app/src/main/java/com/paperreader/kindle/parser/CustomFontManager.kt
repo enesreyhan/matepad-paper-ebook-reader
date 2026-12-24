@@ -45,11 +45,13 @@ object CustomFontManager {
                 fileName = c.getString(idx)
             }
         }
-        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val safeName = com.paperreader.kindle.drive.DriveApiClient.sanitizeFileName(fileName, "CustomFont.ttf")
+        val ext = safeName.substringAfterLast('.', "").lowercase()
         if (ext != "ttf" && ext != "otf") return null
 
         val fontsDir = File(context.filesDir, "fonts").apply { mkdirs() }
-        val dest = File(fontsDir, fileName)
+        val dest = File(fontsDir, safeName)
+        if (!dest.canonicalPath.startsWith(fontsDir.canonicalPath + File.separator)) return null
         context.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(dest).use { output -> input.copyTo(output) }
         } ?: return null

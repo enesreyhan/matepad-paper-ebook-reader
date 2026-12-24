@@ -54,4 +54,13 @@ class DriveApiClientTest {
         assertTrue(md.contains("> İnsan her şeye alışıyor."))
         assertTrue(md.contains("**Not:** Önemli alıntı"))
     }
+
+    @Test
+    fun sanitizesFileNamesAgainstPathTraversal() {
+        assertEquals("passwd", DriveApiClient.sanitizeFileName("../../etc/passwd", "book.epub"))
+        assertEquals("my book.epub", DriveApiClient.sanitizeFileName("dir/my book.epub", "book.epub"))
+        assertEquals("evil.pdf", DriveApiClient.sanitizeFileName("..\\..\\evil.pdf", "book.epub"))
+        assertEquals("book.epub", DriveApiClient.sanitizeFileName("   ", "book.epub"))
+        assertEquals("book.epub", DriveApiClient.sanitizeFileName("../..", "book.epub"))
+    }
 }
