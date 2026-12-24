@@ -9,6 +9,7 @@ import com.paperreader.kindle.model.VocabularyEntry
 import com.paperreader.kindle.parser.DictionaryClient
 import com.paperreader.kindle.parser.PdfTextExtractor
 import com.paperreader.kindle.parser.PdfWordBox
+import com.paperreader.kindle.ui.BookAdapter
 import com.paperreader.kindle.ui.ReaderActivity
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -76,6 +77,21 @@ class KindleFeaturesTest {
         val enOut = DictionaryClient.parseEnglishDictJson(enSample)
         assertTrue(enOut.contains("/bʊk/"))
         assertTrue(enOut.contains("(noun)"))
+    }
+
+    @Test
+    fun normalizesEnglishAndTurkishWordsWithProperLocale() {
+        assertEquals("important", DictionaryClient.normalizeForEnglish("Important."))
+        assertEquals("idea", DictionaryClient.normalizeForEnglish("\"IDEA\""))
+        assertEquals("ışık", DictionaryClient.normalizeForTurkish("IŞIK!"))
+    }
+
+    @Test
+    fun stripsConflictingViewportMetaWhilePreservingCharset() {
+        val html = """<html><head><meta charset="utf-8"/><meta name="viewport" content="width=980, initial-scale=1.0" /></head><body><p>Hi</p></body></html>"""
+        val stripped = ReaderActivity.stripExistingViewportMeta(html)
+        assertTrue(stripped.contains("""<meta charset="utf-8"/>"""))
+        assertTrue(!stripped.contains("width=980"))
     }
 
     @Test
@@ -149,5 +165,13 @@ class KindleFeaturesTest {
         assertEquals(2, merged.size)
         assertEquals(0.1f, merged[0].left, 0.0001f)
         assertEquals(0.38f, merged[0].right, 0.0001f)
+    }
+
+    @Test
+    fun calculatesCoverInSampleSize() {
+        assertEquals(4, BookAdapter.calculateInSampleSize(1600, 2400, 360, 560))
+        assertEquals(8, BookAdapter.calculateInSampleSize(2880, 4480, 360, 560))
+        assertEquals(1, BookAdapter.calculateInSampleSize(200, 300, 360, 560))
+        assertEquals(1, BookAdapter.calculateInSampleSize(0, 0, 360, 560))
     }
 }

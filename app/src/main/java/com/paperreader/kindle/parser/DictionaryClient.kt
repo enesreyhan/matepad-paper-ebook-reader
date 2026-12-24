@@ -23,11 +23,10 @@ object DictionaryClient {
         var enDef = ""
 
         if (isSingleWord) {
-            val lowerTr = clean.lowercase(java.util.Locale("tr", "TR"))
-                .trim('.', ',', ';', ':', '!', '?', '"', '\'', '“', '”', '(', ')')
+            val lowerTr = normalizeForTurkish(clean)
             tdkDef = fetchTdkDefinition(lowerTr)
             if (tdkDef.isBlank()) {
-                enDef = fetchEnglishDefinition(lowerTr)
+                enDef = fetchEnglishDefinition(normalizeForEnglish(clean))
             }
         }
 
@@ -47,6 +46,16 @@ object DictionaryClient {
             translation = translation
         )
     }
+
+    internal fun normalizeForTurkish(word: String): String =
+        word.trim()
+            .lowercase(java.util.Locale("tr", "TR"))
+            .trim('.', ',', ';', ':', '!', '?', '"', '\'', '“', '”', '(', ')')
+
+    internal fun normalizeForEnglish(word: String): String =
+        word.trim()
+            .lowercase(java.util.Locale.ROOT)
+            .trim('.', ',', ';', ':', '!', '?', '"', '\'', '“', '”', '(', ')')
 
     internal fun parseTdkJson(jsonText: String): String {
         return try {
@@ -135,7 +144,11 @@ object DictionaryClient {
             readTimeout = 7_000
             setRequestProperty("User-Agent", "PaperReader/1.0")
         }
-        if (conn.responseCode !in 200..299) return null
-        return conn.inputStream.bufferedReader().use { it.readText() }
+        return try {
+            if (conn.responseCode !in 200..299) null
+            else conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
     }
 }

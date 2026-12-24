@@ -117,7 +117,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         LocaleHelper.localizeViewTree(binding.root)
 
-        db = LibraryDatabase(this)
+        db = LibraryDatabase.getInstance(this)
         auth = DriveAuthManager(this)
         BootStartupManager.cancelBootNotification(this)
 
@@ -231,6 +231,7 @@ class MainActivity : AppCompatActivity() {
         val spanCount = computeGridSpanCount()
 
         recentAdapter = BookAdapter(
+            scope = lifecycleScope,
             onClick = { openBook(it) },
             onLongClick = { showBookOptionsDialog(it) }
         )
@@ -239,6 +240,7 @@ class MainActivity : AppCompatActivity() {
         binding.homeRecentRecyclerView.itemAnimator = null
 
         libraryAdapter = BookAdapter(
+            scope = lifecycleScope,
             onClick = { openBook(it) },
             onLongClick = { showBookOptionsDialog(it) }
         )
@@ -1570,15 +1572,28 @@ class MainActivity : AppCompatActivity() {
             return
         }
         binding.btnCenterActiveBook.visibility = View.VISIBLE
-        val bmp = activeBook.coverPath?.let { BitmapFactory.decodeFile(it) }
-        if (bmp != null) {
-            binding.centerActiveBookCover.setImageBitmap(bmp)
+        val path = activeBook.coverPath
+        binding.centerActiveBookCover.tag = path
+        val cached = BookAdapter.getCachedCover(path, maxWidthPx = 140)
+        if (cached != null) {
+            binding.centerActiveBookCover.setImageBitmap(cached)
             binding.centerActiveBookCover.visibility = View.VISIBLE
             binding.centerActiveBookFallback.visibility = View.GONE
         } else {
+            binding.centerActiveBookCover.setImageDrawable(null)
             binding.centerActiveBookCover.visibility = View.GONE
             binding.centerActiveBookFallback.text = activeBook.title
             binding.centerActiveBookFallback.visibility = View.VISIBLE
+            if (!path.isNullOrBlank()) {
+                lifecycleScope.launch {
+                    val bmp = BookAdapter.loadCoverAsync(path, maxWidthPx = 140, maxHeightPx = 200)
+                    if (binding.centerActiveBookCover.tag == path && bmp != null) {
+                        binding.centerActiveBookCover.setImageBitmap(bmp)
+                        binding.centerActiveBookCover.visibility = View.VISIBLE
+                        binding.centerActiveBookFallback.visibility = View.GONE
+                    }
+                }
+            }
         }
         binding.btnCenterActiveBook.setOnClickListener { openBook(activeBook) }
     }
@@ -1621,15 +1636,28 @@ class MainActivity : AppCompatActivity() {
             tr("%$pct okundu", "$pct% read")
         }
 
-        val coverBmp = heroBook.coverPath?.let { BitmapFactory.decodeFile(it) }
-        if (coverBmp != null) {
-            binding.heroCoverImage.setImageBitmap(coverBmp)
+        val heroPath = heroBook.coverPath
+        binding.heroCoverImage.tag = heroPath
+        val cachedHero = BookAdapter.getCachedCover(heroPath, maxWidthPx = 360)
+        if (cachedHero != null) {
+            binding.heroCoverImage.setImageBitmap(cachedHero)
             binding.heroCoverImage.visibility = View.VISIBLE
             binding.heroCoverFallback.visibility = View.GONE
         } else {
+            binding.heroCoverImage.setImageDrawable(null)
             binding.heroCoverImage.visibility = View.GONE
             binding.heroCoverFallback.text = heroBook.title
             binding.heroCoverFallback.visibility = View.VISIBLE
+            if (!heroPath.isNullOrBlank()) {
+                lifecycleScope.launch {
+                    val bmp = BookAdapter.loadCoverAsync(heroPath, maxWidthPx = 360, maxHeightPx = 560)
+                    if (binding.heroCoverImage.tag == heroPath && bmp != null) {
+                        binding.heroCoverImage.setImageBitmap(bmp)
+                        binding.heroCoverImage.visibility = View.VISIBLE
+                        binding.heroCoverFallback.visibility = View.GONE
+                    }
+                }
+            }
         }
 
         val openHero = View.OnClickListener { openBook(heroBook) }

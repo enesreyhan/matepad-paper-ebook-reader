@@ -47,7 +47,7 @@ class VocabularyActivity : AppCompatActivity() {
         setContentView(binding.root)
         LocaleHelper.localizeViewTree(binding.root)
 
-        db = LibraryDatabase(this)
+        db = LibraryDatabase.getInstance(this)
         auth = DriveAuthManager(this)
 
         adapter = VocabAdapter(

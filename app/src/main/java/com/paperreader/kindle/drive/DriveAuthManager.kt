@@ -43,6 +43,7 @@ class DriveAuthManager(private val context: Context) {
             .apply()
     }
 
+    @Synchronized
     fun getValidAccessToken(): String? {
         val token = prefs.getString(KEY_ACCESS_TOKEN, null)
         val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
@@ -70,8 +71,8 @@ class DriveAuthManager(private val context: Context) {
 
         var server: ServerSocket? = null
         return try {
-            server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
-            server.soTimeout = 120_000
+            server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+            val deadline = System.currentTimeMillis() + 120_000L
             val port = server.localPort
             val redirectUri = "http://127.0.0.1:$port"
 
@@ -92,37 +93,58 @@ class DriveAuthManager(private val context: Context) {
             }
             onLaunchBrowser(intent)
 
-            val socket = server.accept()
-            socket.use { client ->
-                val reader = BufferedReader(InputStreamReader(client.getInputStream()))
-                val requestLine = reader.readLine().orEmpty()
-                val query = requestLine.substringAfter("GET ", "")
-                    .substringBefore(" HTTP/")
-                    .substringAfter("?", "")
-                val params = parseQueryParams(query)
-
-                val htmlResponse: String
-                val code = params["code"]
-                val returnedState = params["state"]
-                val error = params["error"]
-
-                val result: Result<Unit> = if (!error.isNullOrBlank()) {
-                    htmlResponse = "<html><body><h2>Giriş iptal edildi: $error</h2></body></html>"
-                    Result.failure(IllegalStateException("Google girişi başarısız: $error"))
-                } else if (code.isNullOrBlank() || returnedState != state) {
-                    htmlResponse = "<html><body><h2>Geçersiz yanıt.</h2></body></html>"
-                    Result.failure(IllegalStateException("OAuth doğrulama kodu alınamadı."))
-                } else {
-                    htmlResponse = "<html><body style='font-family:sans-serif;text-align:center;padding:40px;'>" +
-                        "<h2>Giriş Başarılı</h2><p>PaperReader uygulamasına dönebilirsiniz.</p></body></html>"
-                    exchangeCodeForTokens(cid, clientSecret, code, verifier, redirectUri)
+            var attempts = 0
+            while (attempts < 10) {
+                val remainingMs = (deadline - System.currentTimeMillis()).toInt()
+                if (remainingMs <= 0) {
+                    return Result.failure(IllegalStateException("OAuth girişi zaman aşımına uğradı."))
                 }
+                server.soTimeout = remainingMs
+                val socket = server.accept()
+                attempts++
+                val maybeResult: Result<Unit>? = socket.use { client ->
+                    val reader = BufferedReader(InputStreamReader(client.getInputStream()))
+                    val requestLine = reader.readLine().orEmpty()
+                    val pathAndQuery = requestLine.substringAfter("GET ", "").substringBefore(" HTTP/")
+                    val path = pathAndQuery.substringBefore('?')
+                    val query = pathAndQuery.substringAfter('?', "")
+                    val params = parseQueryParams(query)
 
-                val writer = OutputStreamWriter(client.getOutputStream(), Charsets.UTF_8)
-                writer.write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n$htmlResponse")
-                writer.flush()
-                result
+                    val code = params["code"]
+                    val returnedState = params["state"]
+                    val error = params["error"]
+
+                    val writer = OutputStreamWriter(client.getOutputStream(), Charsets.UTF_8)
+                    if (requestLine.isBlank() ||
+                        path.equals("/favicon.ico", ignoreCase = true) ||
+                        (code.isNullOrBlank() && error.isNullOrBlank())
+                    ) {
+                        writer.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                        writer.flush()
+                        return@use null
+                    }
+
+                    val htmlResponse: String
+                    val result: Result<Unit> = if (!error.isNullOrBlank()) {
+                        val safeErr = escapeHtml(error)
+                        htmlResponse = "<html><body><h2>Giriş iptal edildi: $safeErr</h2></body></html>"
+                        Result.failure(IllegalStateException("Google girişi başarısız: $error"))
+                    } else if (code.isNullOrBlank() || returnedState != state) {
+                        htmlResponse = "<html><body><h2>Geçersiz yanıt.</h2></body></html>"
+                        Result.failure(IllegalStateException("OAuth doğrulama kodu alınamadı."))
+                    } else {
+                        htmlResponse = "<html><body style='font-family:sans-serif;text-align:center;padding:40px;'>" +
+                            "<h2>Giriş Başarılı</h2><p>PaperReader uygulamasına dönebilirsiniz.</p></body></html>"
+                        exchangeCodeForTokens(cid, clientSecret, code, verifier, redirectUri)
+                    }
+
+                    writer.write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n$htmlResponse")
+                    writer.flush()
+                    result
+                }
+                if (maybeResult != null) return maybeResult
             }
+            Result.failure(IllegalStateException("OAuth doğrulama kodu alınamadı."))
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
@@ -132,6 +154,12 @@ class DriveAuthManager(private val context: Context) {
             }
         }
     }
+
+    private fun escapeHtml(raw: String): String =
+        raw.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
 
     private fun exchangeCodeForTokens(
         cid: String,
@@ -169,19 +197,19 @@ class DriveAuthManager(private val context: Context) {
     }
 
     private fun postTokenRequest(formBody: String): Result<Unit> {
+        val conn = (URL("https://oauth2.googleapis.com/token").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        }
         return try {
-            val conn = (URL("https://oauth2.googleapis.com/token").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 15_000
-                readTimeout = 15_000
-                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            }
             conn.outputStream.use { it.write(formBody.toByteArray(Charsets.UTF_8)) }
 
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream.bufferedReader().use { it.readText() }
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
                 return Result.failure(IllegalStateException("Token hatası ($code): $text"))
             }
@@ -202,6 +230,8 @@ class DriveAuthManager(private val context: Context) {
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            conn.disconnect()
         }
     }
 
