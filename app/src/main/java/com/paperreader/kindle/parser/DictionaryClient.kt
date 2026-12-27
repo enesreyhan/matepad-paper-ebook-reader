@@ -9,29 +9,79 @@ import java.net.URLEncoder
 data class LookupResult(
     val query: String,
     val definition: String,
-    val translation: String
+    val translation: String,
+    val langPair: String = "en|tr"
 )
 
 object DictionaryClient {
 
-    fun lookupWordOrPhrase(rawQuery: String): LookupResult {
+    private val TURKISH_CHAR_REGEX = Regex("[çğıöşüÇĞİÖŞÜ]")
+    private val TURKISH_COMMON_WORDS = setOf(
+        "ve", "bir", "bu", "da", "de", "ile", "için", "gibi", "daha", "çok",
+        "ama", "fakat", "veya", "ya", "ne", "kim", "nasıl", "neden", "çünkü",
+        "olarak", "kadar", "sonra", "önce", "olan", "oldu", "var", "yok", "ben",
+        "sen", "biz", "siz", "onlar", "değil", "mı", "mi", "mu", "mü", "ise", "her"
+    )
+    private val ENGLISH_COMMON_WORDS = setOf(
+        "the", "and", "of", "to", "in", "is", "it", "for", "on", "with", "that",
+        "this", "are", "was", "were", "be", "have", "has", "had", "not", "but",
+        "or", "from", "at", "by", "as", "an", "you", "we", "they", "he", "she"
+    )
+
+    internal fun detectLikelyLanguage(text: String): String {
+        val clean = text.trim()
+        if (clean.isEmpty()) return "unknown"
+        if (TURKISH_CHAR_REGEX.containsMatchIn(clean)) return "tr"
+        val tokens = clean.lowercase(java.util.Locale.ROOT)
+            .split(Regex("[^a-zA-Z]+"))
+            .filter { it.isNotEmpty() }
+        var trHits = 0
+        var enHits = 0
+        for (tok in tokens) {
+            if (tok in TURKISH_COMMON_WORDS) trHits++
+            if (tok in ENGLISH_COMMON_WORDS) enHits++
+        }
+        return when {
+            trHits > enHits -> "tr"
+            enHits > trHits -> "en"
+            else -> "unknown"
+        }
+    }
+
+    fun lookupWordOrPhrase(rawQuery: String, preferredLangPair: String? = null): LookupResult {
         val clean = rawQuery.trim()
-        if (clean.isEmpty()) return LookupResult("", "", "")
+        if (clean.isEmpty()) return LookupResult("", "", "", preferredLangPair ?: "en|tr")
 
         val isSingleWord = !clean.contains(' ') && clean.length <= 40
+        val detected = detectLikelyLanguage(clean)
         var tdkDef = ""
         var enDef = ""
 
         if (isSingleWord) {
-            val lowerTr = normalizeForTurkish(clean)
-            tdkDef = fetchTdkDefinition(lowerTr)
-            if (tdkDef.isBlank()) {
-                enDef = fetchEnglishDefinition(normalizeForEnglish(clean))
+            when (preferredLangPair) {
+                "tr|en" -> {
+                    tdkDef = fetchTdkDefinition(normalizeForTurkish(clean))
+                }
+                "en|tr" -> {
+                    enDef = fetchEnglishDefinition(normalizeForEnglish(clean))
+                }
+                else -> {
+                    if (detected != "en") {
+                        tdkDef = fetchTdkDefinition(normalizeForTurkish(clean))
+                    }
+                    if (tdkDef.isBlank()) {
+                        enDef = fetchEnglishDefinition(normalizeForEnglish(clean))
+                    }
+                }
             }
         }
 
-        // If TDK found a Turkish definition, translate TR -> EN; otherwise EN -> TR
-        val langPair = if (tdkDef.isNotBlank()) "tr|en" else "en|tr"
+        val langPair = preferredLangPair ?: when {
+            tdkDef.isNotBlank() -> "tr|en"
+            enDef.isNotBlank() -> "en|tr"
+            detected == "tr" -> "tr|en"
+            else -> "en|tr"
+        }
         val translation = fetchTranslation(clean.take(350), langPair)
 
         val finalDef = when {
@@ -43,7 +93,8 @@ object DictionaryClient {
         return LookupResult(
             query = clean,
             definition = finalDef,
-            translation = translation
+            translation = translation,
+            langPair = langPair
         )
     }
 

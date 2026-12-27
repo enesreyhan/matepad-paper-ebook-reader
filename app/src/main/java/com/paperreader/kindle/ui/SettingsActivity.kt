@@ -333,6 +333,113 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun exportAllBooksMyClippings() {
+        val options = arrayOf(
+            tr(
+                "Obsidian: Her Kitap Ayrı .md (Documents/ObsidianNotlar/)",
+                "Obsidian: Separate .md per Book (Documents/ObsidianNotlar/)"
+            ),
+            tr(
+                "Obsidian: Tek Toplu .md (Documents/Tum Kitap Alintilari ve Notlar.md)",
+                "Obsidian: Single Combined .md (Documents/Tum Kitap Alintilari ve Notlar.md)"
+            ),
+            tr(
+                "Kindle Metin (Documents/My Clippings.txt)",
+                "Kindle Text (Documents/My Clippings.txt)"
+            )
+        )
+        AlertDialog.Builder(this)
+            .setTitle(tr("Cihaza Kaydet", "Save to Device"))
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> exportAllBooksPerBookMarkdown()
+                    1 -> exportAllBooksCombinedMarkdown()
+                    2 -> exportAllBooksLegacyClippings()
+                }
+            }
+            .setNegativeButton(tr("İptal", "Cancel"), null)
+            .show()
+    }
+
+    private fun exportAllBooksPerBookMarkdown() {
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                try {
+                    var bookCount = 0
+                    var hlCount = 0
+                    val usedNames = mutableSetOf<String>()
+                    for (b in db.getAllBooks()) {
+                        val hls = db.getHighlights(b.id)
+                        if (hls.isNotEmpty()) {
+                            val base = PublicStorageWriter.sanitizeExportFileName(b.title)
+                            var fileName = "$base - Notlar.md"
+                            var suffix = 2
+                            while (!usedNames.add(fileName.lowercase())) {
+                                fileName = "$base ($suffix) - Notlar.md"
+                                suffix++
+                            }
+                            val md = DriveApiClient.formatHighlightsMarkdown(b.title, b.author, hls)
+                            PublicStorageWriter.writeTextToDocuments(
+                                context = this@SettingsActivity,
+                                fileName = fileName,
+                                content = md,
+                                append = false,
+                                mimeType = "text/markdown",
+                                subFolder = "ObsidianNotlar"
+                            )
+                            bookCount++
+                            hlCount += hls.size
+                        }
+                    }
+                    if (bookCount == 0) throw IllegalStateException("Hiçbir kitapta vurgu veya not bulunamadı.")
+                    Result.success("$bookCount kitap ($hlCount vurgu) Documents/ObsidianNotlar/ klasörüne kaydedildi")
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+            Toast.makeText(
+                this@SettingsActivity,
+                res.getOrNull() ?: (res.exceptionOrNull()?.message ?: "Hata"),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun exportAllBooksCombinedMarkdown() {
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                try {
+                    val sb = StringBuilder()
+                    var count = 0
+                    for (b in db.getAllBooks()) {
+                        val hls = db.getHighlights(b.id)
+                        if (hls.isNotEmpty()) {
+                            count += hls.size
+                            sb.append(DriveApiClient.formatHighlightsMarkdown(b.title, b.author, hls))
+                            sb.append("\n\n---\n\n")
+                        }
+                    }
+                    if (count == 0) throw IllegalStateException("Hiçbir kitapta vurgu veya not bulunamadı.")
+                    val savedPath = PublicStorageWriter.writeTextToDocuments(
+                        context = this@SettingsActivity,
+                        fileName = "Tum Kitap Alintilari ve Notlar.md",
+                        content = sb.toString(),
+                        append = false,
+                        mimeType = "text/markdown"
+                    )
+                    Result.success("$count vurgu $savedPath dosyasına kaydedildi")
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+            Toast.makeText(
+                this@SettingsActivity,
+                res.getOrNull() ?: (res.exceptionOrNull()?.message ?: "Hata"),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun exportAllBooksLegacyClippings() {
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
@@ -351,7 +458,8 @@ class SettingsActivity : AppCompatActivity() {
                         context = this@SettingsActivity,
                         fileName = "My Clippings.txt",
                         content = sb.toString(),
-                        append = false
+                        append = false,
+                        mimeType = "text/plain"
                     )
                     Result.success("$count vurgu $savedPath dosyasına kaydedildi")
                 } catch (e: Exception) {

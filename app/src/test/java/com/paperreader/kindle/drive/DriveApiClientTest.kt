@@ -63,4 +63,33 @@ class DriveApiClientTest {
         assertEquals("book.epub", DriveApiClient.sanitizeFileName("   ", "book.epub"))
         assertEquals("book.epub", DriveApiClient.sanitizeFileName("../..", "book.epub"))
     }
+
+    @Test
+    fun mergesMyClippingsWithoutDuplicateBlocks() {
+        val blockA = "Kitap (Yazar)\r\n- Sizin Vurgunuz · Sayfa 1\r\n\r\nBirinci alıntı"
+        val blockB = "Kitap (Yazar)\r\n- Sizin Vurgunuz · Sayfa 2\r\n\r\nİkinci alıntı"
+        val existing = "$blockA\r\n==========\r\n"
+        val incoming = "$blockA\r\n==========\r\n$blockB\r\n==========\r\n"
+
+        val merged = DriveApiClient.mergeMyClippingsTxt(existing, incoming)
+        assertEquals(1, merged.split("Birinci alıntı").size - 1)
+        assertEquals(1, merged.split("İkinci alıntı").size - 1)
+        assertTrue(merged.indexOf("Birinci alıntı") < merged.indexOf("İkinci alıntı"))
+    }
+
+    @Test
+    fun sanitizesObsidianExportFileNamePreservingTurkishLetters() {
+        assertEquals(
+            "Kürk Mantolu Madonna - İnceleme",
+            com.paperreader.kindle.util.PublicStorageWriter.sanitizeExportFileName("Kürk Mantolu Madonna: - İnceleme?/\\*")
+        )
+        assertEquals(
+            "Kitap",
+            com.paperreader.kindle.util.PublicStorageWriter.sanitizeExportFileName("../../::??")
+        )
+        val longName = "ĞÜŞİÖÇ".repeat(20)
+        val sanitized = com.paperreader.kindle.util.PublicStorageWriter.sanitizeExportFileName(longName)
+        assertTrue(sanitized.length <= 70)
+        assertTrue(sanitized.startsWith("ĞÜŞİÖÇ"))
+    }
 }

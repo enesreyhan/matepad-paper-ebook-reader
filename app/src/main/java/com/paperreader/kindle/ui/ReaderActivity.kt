@@ -54,6 +54,7 @@ import com.paperreader.kindle.model.BookFormat
 import com.paperreader.kindle.model.Bookmark
 import com.paperreader.kindle.model.Highlight
 import com.paperreader.kindle.model.NormalizedRect
+import com.paperreader.kindle.model.PdfStroke
 import com.paperreader.kindle.model.ReaderSettings
 import com.paperreader.kindle.model.VocabularyEntry
 import com.paperreader.kindle.parser.BookImporter
@@ -81,7 +82,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 class ReaderActivity : AppCompatActivity() {
@@ -94,16 +97,24 @@ class ReaderActivity : AppCompatActivity() {
     private var epubDir: File? = null
     private var chapters: List<EpubChapter> = emptyList()
     private var chapterPlainSnippets: List<String> = emptyList()
+    private val chapterPlainCache = LruCache<Int, String>(8)
     private var epubPaginator: EpubBookPaginator? = null
     private var pendingSeekGlobalPage: Int? = null
     private var epubChapterLoadJob: Job? = null
     private var txtHtmlCache: String? = null
+    private var inBookSearchJob: Job? = null
+    private var pendingSearchJump: Pair<String, Int>? = null
+    private val gridThumbJobs = mutableListOf<Job>()
+    private val gridTextJobs = mutableListOf<Job>()
 
     private var currentChapterIndex = 0
     private var currentPageIndex = 0
     private var currentChapterPageCount = 1
     private var chapterWordCount = 0
     private var pendingGoToLastPage = false
+    private var pendingPreserveRatio: Float? = null
+    private var webDocLoadSeq = 0L
+    private var hasValidBookLayout = false
     private var pageTurnCounter = 0
 
     // Kindle Page Flip origin (chapterIndex to pageIndex)
@@ -116,8 +127,15 @@ class ReaderActivity : AppCompatActivity() {
     private var pdfDocument: PDDocument? = null
     private val pdfDocLock = Any()
     private val pdfRenderLock = Any()
+    @Volatile
+    private var isPdfClosed = false
     private val pdfRenderExecutor = Executors.newSingleThreadExecutor()
     private val pdfRenderDispatcher = pdfRenderExecutor.asCoroutineDispatcher()
+    private val pdfInkSaveExecutor = Executors.newSingleThreadExecutor()
+    private val pendingInkLock = Any()
+    private val pendingInkStrokes = HashMap<Pair<Long, Int>, Pair<Long, List<PdfStroke>>>()
+    private var inkWriteSeq = 0L
+    private var singlePageLoadToken = 0L
     private var pdfPageCount = 0
     private var defaultPdfPageAspect = 0.72f
     private val pdfPageAspectCache = SparseArray<Float>()
@@ -145,6 +163,7 @@ class ReaderActivity : AppCompatActivity() {
     private var isStylusModeActive = false
     private var activeInkTool = PdfInkOverlayView.ActiveTool.PEN
     private var lastEditedInkOverlay: PdfInkOverlayView? = null
+    private var lastEditedInkPageIndex = -1
 
     private var isHudVisible = false
     private var isSettingsVisible = false
@@ -235,7 +254,10 @@ class ReaderActivity : AppCompatActivity() {
                 val quickShade = binding.root.findViewById<View>(R.id.kindleQuickShadeOverlay)
                 when {
                     quickShade.visibility == View.VISIBLE -> quickShade.visibility = View.GONE
-                    binding.pageFlipGridOverlay.visibility == View.VISIBLE -> binding.pageFlipGridOverlay.visibility = View.GONE
+                    binding.pageFlipGridOverlay.visibility == View.VISIBLE -> {
+                        cancelGridJobs()
+                        binding.pageFlipGridOverlay.visibility = View.GONE
+                    }
                     binding.tocSheetOverlay.visibility == View.VISIBLE -> binding.tocSheetOverlay.visibility = View.GONE
                     binding.readerMoreDropdownOverlay.visibility == View.VISIBLE -> binding.readerMoreDropdownOverlay.visibility = View.GONE
                     isSettingsVisible && isFontFamilySubOpen -> closeFontFamilySubPanel()
@@ -274,8 +296,12 @@ class ReaderActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         epubChapterLoadJob?.cancel()
+        inBookSearchJob?.cancel()
+        cancelGridJobs()
         saveCurrentProgress()
         closePdf()
+        flushPendingInkWrites(1500L)
+        pdfInkSaveExecutor.shutdown()
         pdfRenderDispatcher.close()
         pdfRenderExecutor.shutdownNow()
         binding.readerWebView.destroy()
@@ -289,16 +315,22 @@ class ReaderActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (book?.format == BookFormat.PDF) {
+            pdfBitmapCache.evictAll()
             if (isPdfScrollMode) {
-                pdfBitmapCache.evictAll()
                 pdfScrollAdapter?.notifyDataSetChanged()
             } else {
                 binding.pdfPageImage.post { renderPdfPage(currentPageIndex) }
             }
         } else {
+            val expectedSeq = webDocLoadSeq
+            if (hasValidBookLayout && currentChapterPageCount > 1 && pendingPreserveRatio == null) {
+                pendingPreserveRatio = currentPageIndex.toFloat() / currentChapterPageCount.toFloat()
+            }
             epubPaginator?.resetMeasurements(settings.fontSizeSp, settings.lineHeight, settings.marginPx)
             binding.readerWebView.postDelayed({
-                measureAndSyncWebViewLayout(preserveRatio = true)
+                if (expectedSeq == webDocLoadSeq) {
+                    measureAndSyncWebViewLayout(preserveRatio = true, expectedSeq = expectedSeq)
+                }
             }, 140)
         }
     }
@@ -330,35 +362,55 @@ class ReaderActivity : AppCompatActivity() {
         binding.readerWebView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                val finishedSeq = webDocLoadSeq
                 view?.postDelayed({
+                    if (finishedSeq != webDocLoadSeq || book?.format == BookFormat.PDF || isFinishing || isDestroyed) {
+                        return@postDelayed
+                    }
                     applyChapterHighlightsToWebView(clearIfEmpty = false)
-                    measureAndSyncWebViewLayout(preserveRatio = false)
+                    measureAndSyncWebViewLayout(preserveRatio = false, expectedSeq = finishedSeq)
                 }, 90)
             }
         }
     }
 
-    private fun measureAndSyncWebViewLayout(preserveRatio: Boolean) {
-        if (book?.format == BookFormat.PDF) return
+    private fun measureAndSyncWebViewLayout(preserveRatio: Boolean, expectedSeq: Long = webDocLoadSeq) {
+        if (book?.format == BookFormat.PDF || expectedSeq != webDocLoadSeq) return
         binding.readerWebView.evaluateJavascript("window.__prGetWordCount()") { wc ->
-            val words = wc?.trim('"')?.toIntOrNull() ?: 0
+            if (expectedSeq != webDocLoadSeq || book?.format == BookFormat.PDF) return@evaluateJavascript
+            val words = wc?.trim('"')?.toIntOrNull() ?: -1
             binding.readerWebView.evaluateJavascript("window.__prGetPageCount()") { res ->
+                if (expectedSeq != webDocLoadSeq || book?.format == BookFormat.PDF) return@evaluateJavascript
                 val count = res?.trim('"')?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                onWebViewLayoutMeasured(count, words, preserveRatio)
+                onWebViewLayoutMeasured(count, words, preserveRatio, expectedSeq)
             }
         }
     }
 
-    private fun onWebViewLayoutMeasured(count: Int, words: Int, preserveRatio: Boolean) {
-        if (book?.format == BookFormat.PDF) return
+    private fun onWebViewLayoutMeasured(
+        count: Int,
+        words: Int,
+        preserveRatio: Boolean,
+        expectedSeq: Long = webDocLoadSeq
+    ) {
+        if (book?.format == BookFormat.PDF || expectedSeq != webDocLoadSeq) return
         val safeCount = count.coerceAtLeast(1)
-        if (words > 0) chapterWordCount = words
+        if (words >= 0) chapterWordCount = words
         val oldCount = currentChapterPageCount.coerceAtLeast(1)
         currentChapterPageCount = safeCount
+        val searchJump = pendingSearchJump
+        pendingSearchJump = null
+        val savedRatio = pendingPreserveRatio
+        pendingPreserveRatio = null
+
         currentPageIndex = when {
+            searchJump != null -> 0
             pendingGoToLastPage -> {
                 pendingGoToLastPage = false
                 (safeCount - 1).coerceAtLeast(0)
+            }
+            savedRatio != null -> {
+                (savedRatio * safeCount).roundToInt().coerceIn(0, safeCount - 1)
             }
             preserveRatio && oldCount > 1 && safeCount != oldCount -> {
                 val ratio = currentPageIndex.toFloat() / oldCount
@@ -366,17 +418,76 @@ class ReaderActivity : AppCompatActivity() {
             }
             else -> currentPageIndex.coerceIn(0, safeCount - 1)
         }
+        hasValidBookLayout = true
         epubPaginator?.recordMeasuredChapter(currentChapterIndex, safeCount, chapterWordCount)
-        jumpToWebViewPage(currentPageIndex)
+        if (searchJump != null) {
+            jumpToSearchMatchInWebView(searchJump.first, searchJump.second, expectedSeq)
+        } else {
+            jumpToWebViewPage(currentPageIndex)
+        }
+    }
+
+    private fun enqueueInkStrokeSave(targetBookId: Long, targetPageIndex: Int, updated: List<PdfStroke>) {
+        val snapshot = updated.toList()
+        val key = targetBookId to targetPageIndex
+        val seq = synchronized(pendingInkLock) {
+            val next = ++inkWriteSeq
+            pendingInkStrokes[key] = next to snapshot
+            next
+        }
+        if (pdfInkSaveExecutor.isShutdown) return
+        pdfInkSaveExecutor.execute {
+            val latestSeq = synchronized(pendingInkLock) { pendingInkStrokes[key]?.first }
+            if (latestSeq != seq) return@execute
+            try {
+                db.replacePdfStrokesForPage(targetBookId, targetPageIndex, snapshot)
+                synchronized(pendingInkLock) {
+                    if (pendingInkStrokes[key]?.first == seq) {
+                        pendingInkStrokes.remove(key)
+                    }
+                }
+            } catch (e: Exception) {
+                synchronized(pendingInkLock) {
+                    if (pendingInkStrokes[key]?.first == seq) {
+                        pendingInkStrokes.remove(key)
+                    }
+                }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(
+                            this,
+                            tr(
+                                "Sayfa ${targetPageIndex + 1} çizimleri kaydedilemedi: ${e.message}",
+                                "Failed to save page ${targetPageIndex + 1} drawings: ${e.message}"
+                            ),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadPdfStrokesWithPending(targetBookId: Long, targetPageIndex: Int): List<PdfStroke> {
+        synchronized(pendingInkLock) {
+            pendingInkStrokes[targetBookId to targetPageIndex]?.second?.let { return it }
+        }
+        return db.getPdfStrokes(targetBookId, targetPageIndex)
+    }
+
+    private fun flushPendingInkWrites(timeoutMs: Long = 2000L) {
+        if (pdfInkSaveExecutor.isShutdown) return
+        runCatching {
+            pdfInkSaveExecutor.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
+        }
     }
 
     private fun setupSinglePagePdfOverlay() {
         bindPdfOverlayCallbacks(binding.pdfTextOverlay, pageIdxProvider = { currentPageIndex }, singlePageMode = true)
-        binding.pdfInkOverlay.onStrokesChanged = { updated ->
-            book?.let { b ->
-                lastEditedInkOverlay = binding.pdfInkOverlay
-                db.replacePdfStrokesForPage(b.id, currentPageIndex, updated)
-            }
+        binding.pdfInkOverlay.onStrokesChanged = { bId, pIdx, updated ->
+            lastEditedInkOverlay = binding.pdfInkOverlay
+            lastEditedInkPageIndex = pIdx
+            enqueueInkStrokeSave(bId, pIdx, updated)
         }
     }
 
@@ -400,22 +511,42 @@ class ReaderActivity : AppCompatActivity() {
             selectInkTool(PdfInkOverlayView.ActiveTool.ERASER)
         }
         binding.btnInkUndo.setOnClickListener {
-            val targetOverlay = resolveTargetInkOverlay()
-            if (targetOverlay == null || !targetOverlay.undoLastStroke()) {
-                Toast.makeText(this, "Bu sayfada geri alınacak çizim yok", Toast.LENGTH_SHORT).show()
+            val resolved = resolveTargetInkOverlay()
+            if (resolved == null || !resolved.first.undoLastStroke()) {
+                Toast.makeText(this, tr("Bu sayfada geri alınacak çizim yok", "No drawings to undo on this page"), Toast.LENGTH_SHORT).show()
             }
         }
         binding.btnInkClear.setOnClickListener {
-            val targetOverlay = resolveTargetInkOverlay()
-            if (targetOverlay == null || targetOverlay.getStrokes().isEmpty()) {
-                Toast.makeText(this, "Bu sayfada silinecek çizim yok", Toast.LENGTH_SHORT).show()
+            val resolved = resolveTargetInkOverlay()
+            if (resolved == null || resolved.first.getStrokes().isEmpty()) {
+                Toast.makeText(this, tr("Bu sayfada silinecek çizim yok", "No drawings to clear on this page"), Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
+            val (targetOverlay, targetPage) = resolved
+            val pageNum = targetPage + 1
             AlertDialog.Builder(this)
-                .setTitle("Sayfa Çizimlerini Temizle")
-                .setMessage("Bu sayfadaki tüm kalem çizimleri silinsin mi? (Metin vurguları korunur)")
-                .setPositiveButton("Temizle") { _, _ -> targetOverlay.clearPageStrokes() }
-                .setNegativeButton("İptal", null)
+                .setTitle(tr("Sayfa $pageNum Çizimlerini Temizle", "Clear Page $pageNum Drawings"))
+                .setMessage(
+                    tr(
+                        "Sayfa $pageNum üzerindeki tüm kalem çizimleri silinsin mi? (Metin vurguları korunur)",
+                        "Delete all stylus drawings on page $pageNum? (Text highlights are kept)"
+                    )
+                )
+                .setPositiveButton(tr("Temizle", "Clear")) { _, _ ->
+                    val stillValid = targetOverlay.isReadyForInk() &&
+                        targetOverlay.boundPageIndex() == targetPage &&
+                        (isPdfScrollMode || currentPageIndex == targetPage)
+                    if (!stillValid) {
+                        Toast.makeText(
+                            this,
+                            tr("Aktif sayfa değiştiği için temizleme iptal edildi", "Clear cancelled because active page changed"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@setPositiveButton
+                    }
+                    targetOverlay.clearPageStrokes()
+                }
+                .setNegativeButton(tr("İptal", "Cancel"), null)
                 .show()
         }
         binding.btnInkExportPdf.setOnClickListener {
@@ -424,12 +555,37 @@ class ReaderActivity : AppCompatActivity() {
         refreshStylusUi()
     }
 
-    private fun resolveTargetInkOverlay(): PdfInkOverlayView? {
+    private fun resolveTargetInkOverlay(): Pair<PdfInkOverlayView, Int>? {
         if (book?.format != BookFormat.PDF) return null
-        if (!isPdfScrollMode) return binding.pdfInkOverlay
-        lastEditedInkOverlay?.takeIf { it.isAttachedToWindow && it.getStrokes().isNotEmpty() }?.let { return it }
-        val vh = binding.pdfScrollRecyclerView.findViewHolderForAdapterPosition(currentPageIndex) as? PdfScrollAdapter.PageVH
-        return vh?.inkOverlayView()
+        if (!isPdfScrollMode) {
+            val overlay = binding.pdfInkOverlay
+            return if (overlay.isReadyForInk() && overlay.boundPageIndex() == currentPageIndex) {
+                overlay to currentPageIndex
+            } else null
+        }
+        val activePage = computeMostVisiblePdfPage() ?: currentPageIndex
+        val activeVh = binding.pdfScrollRecyclerView.findViewHolderForAdapterPosition(activePage) as? PdfScrollAdapter.PageVH
+        val activeOverlay = activeVh?.inkOverlayView()
+        if (activeOverlay != null && activeOverlay.isReadyForInk() && activeOverlay.boundPageIndex() == activePage && activeOverlay.getStrokes().isNotEmpty()) {
+            return activeOverlay to activePage
+        }
+        val lm = binding.pdfScrollRecyclerView.layoutManager as? LinearLayoutManager
+        val firstVis = lm?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
+        val lastVis = lm?.findLastVisibleItemPosition() ?: RecyclerView.NO_POSITION
+        val lastEdited = lastEditedInkOverlay
+        if (lastEdited != null &&
+            lastEdited.isAttachedToWindow &&
+            lastEdited.isReadyForInk() &&
+            lastEdited.boundPageIndex() == lastEditedInkPageIndex &&
+            lastEdited.getStrokes().isNotEmpty() &&
+            firstVis != RecyclerView.NO_POSITION &&
+            lastEditedInkPageIndex in firstVis..lastVis
+        ) {
+            return lastEdited to lastEditedInkPageIndex
+        }
+        return if (activeOverlay != null && activeOverlay.isReadyForInk() && activeOverlay.boundPageIndex() == activePage) {
+            activeOverlay to activePage
+        } else null
     }
 
     private fun setStylusMode(enabled: Boolean) {
@@ -599,12 +755,17 @@ class ReaderActivity : AppCompatActivity() {
         binding.seekFontBold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
-                    val w = boldWeights.getOrElse(progress) { 400 }
-                    updateSettings { copy(fontWeight = w) }
+                    binding.txtBoldLevel.text = "$progress"
                 }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                val progress = seekBar?.progress ?: return
+                val w = boldWeights.getOrElse(progress) { 400 }
+                if (w != settings.fontWeight) {
+                    updateSettings { copy(fontWeight = w) }
+                }
+            }
         })
         binding.btnBoldMinus.setOnClickListener {
             val idx = boldWeights.indexOf(settings.fontWeight).coerceAtLeast(0)
@@ -619,11 +780,17 @@ class ReaderActivity : AppCompatActivity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
                     val sz = fontSizes.getOrElse(progress) { 20 }
-                    updateSettings { copy(fontSizeSp = sz) }
+                    binding.txtFontSizeValue.text = "$sz"
                 }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                val progress = seekBar?.progress ?: return
+                val sz = fontSizes.getOrElse(progress) { 20 }
+                if (sz != settings.fontSizeSp) {
+                    updateSettings { copy(fontSizeSp = sz) }
+                }
+            }
         })
 
         // Layout Visual Boxes (Photo #7)
@@ -709,8 +876,12 @@ class ReaderActivity : AppCompatActivity() {
         binding.pageFlipGridRecyclerView.itemAnimator = null
 
         binding.btnOpenGridPageFlip.setOnClickListener { openGridPageFlip() }
-        binding.btnCloseGridPageFlip.setOnClickListener { binding.pageFlipGridOverlay.visibility = View.GONE }
+        binding.btnCloseGridPageFlip.setOnClickListener {
+            cancelGridJobs()
+            binding.pageFlipGridOverlay.visibility = View.GONE
+        }
         binding.btnGridSwitchToSingle.setOnClickListener {
+            cancelGridJobs()
             binding.pageFlipGridOverlay.visibility = View.GONE
             toggleHud(true)
         }
@@ -880,6 +1051,7 @@ class ReaderActivity : AppCompatActivity() {
                         .ifEmpty { "Kitap" }
                     val outName = "${safeName}_Notlu.pdf"
                     val tmpOut = File(cacheDir, outName)
+                    flushPendingInkWrites()
                     PdfAnnotationExporter.exportAnnotatedPdf(File(currentBook.filePath), currentBook.id, db, tmpOut)
                     val savedPath = PublicStorageWriter.copyFileToDocuments(
                         this@ReaderActivity,
@@ -956,6 +1128,7 @@ class ReaderActivity : AppCompatActivity() {
                                     .ifEmpty { "Kitap" }
                                 val outName = "${safeName}_Notlu.pdf"
                                 val tmpOut = File(cacheDir, outName)
+                                flushPendingInkWrites()
                                 PdfAnnotationExporter.exportAnnotatedPdf(File(currentBook.filePath), currentBook.id, db, tmpOut)
                                 DriveApiClient.uploadBinaryFile(token, currentFolder.id, outName, "application/pdf", tmpOut)
                                 tmpOut.delete()
@@ -1028,6 +1201,21 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
+    private fun computeMostVisiblePdfPage(): Int? {
+        val rv = binding.pdfScrollRecyclerView
+        if (rv.childCount == 0 || pdfPageCount <= 0) return null
+        val children = ArrayList<Triple<Int, Int, Int>>(rv.childCount)
+        for (i in 0 until rv.childCount) {
+            val child = rv.getChildAt(i)
+            val pos = rv.getChildAdapterPosition(child)
+            if (pos in 0 until pdfPageCount) {
+                children.add(Triple(pos, child.top, child.bottom))
+            }
+        }
+        val best = selectMostVisiblePage(children, rv.paddingTop, rv.height - rv.paddingBottom)
+        return best.takeIf { it in 0 until pdfPageCount }
+    }
+
     private fun setupPdfScrollView() {
         val lm = LinearLayoutManager(this, LinearLayoutManager.VERTICAL, false)
         binding.pdfScrollRecyclerView.layoutManager = lm
@@ -1036,15 +1224,11 @@ class ReaderActivity : AppCompatActivity() {
         binding.pdfScrollRecyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 if (!isPdfScrollMode || book?.format != BookFormat.PDF) return
-                val first = lm.findFirstVisibleItemPosition()
-                val last = lm.findLastVisibleItemPosition()
-                if (first != RecyclerView.NO_POSITION) {
-                    val mid = if (last >= first) (first + last) / 2 else first
-                    if (mid != currentPageIndex && mid in 0 until pdfPageCount) {
-                        currentPageIndex = mid
-                        pdfScrollDirty = true
-                        updateHudInfo()
-                    }
+                val active = computeMostVisiblePdfPage() ?: return
+                if (active != currentPageIndex) {
+                    currentPageIndex = active
+                    pdfScrollDirty = true
+                    updateHudInfo()
                 }
             }
 
@@ -1350,10 +1534,15 @@ class ReaderActivity : AppCompatActivity() {
                 rows.add(TocRow(tr("Henüz yer imi eklenmedi", "No bookmarks yet"), "", false) {})
             } else {
                 bms.forEach { bm ->
+                    val displayPageNum = if (currentBook.format == BookFormat.PDF) {
+                        bm.pageIndex + 1
+                    } else {
+                        (epubPaginator?.toGlobalPageIndex(bm.chapterIndex, bm.pageIndex) ?: bm.pageIndex) + 1
+                    }
                     rows.add(
                         TocRow(
                             title = bm.label,
-                            rightNumber = "${bm.pageIndex + 1}",
+                            rightNumber = "$displayPageNum",
                             isActive = bm.chapterIndex == currentChapterIndex && bm.pageIndex == currentPageIndex,
                             onClick = {
                                 binding.tocSheetOverlay.visibility = View.GONE
@@ -1483,7 +1672,7 @@ class ReaderActivity : AppCompatActivity() {
         val currentBook = book ?: return 1
         return when (currentBook.format) {
             BookFormat.PDF -> pdfPageCount.coerceAtLeast(1)
-            else -> if (currentChapterPageCount > 1) currentChapterPageCount else chapters.size.coerceAtLeast(1)
+            else -> epubPaginator?.totalBookPages() ?: currentChapterPageCount.coerceAtLeast(1)
         }
     }
 
@@ -1491,7 +1680,30 @@ class ReaderActivity : AppCompatActivity() {
         val currentBook = book ?: return 0
         return when (currentBook.format) {
             BookFormat.PDF -> currentPageIndex
-            else -> if (currentChapterPageCount > 1) currentPageIndex else currentChapterIndex
+            else -> epubPaginator?.toGlobalPageIndex(currentChapterIndex, currentPageIndex) ?: currentPageIndex
+        }
+    }
+
+    private fun cancelGridJobs() {
+        gridThumbJobs.forEach { it.cancel() }
+        gridThumbJobs.clear()
+        gridTextJobs.forEach { it.cancel() }
+        gridTextJobs.clear()
+    }
+
+    private fun formatGridPreviewSlice(
+        chapTitle: String,
+        plain: String,
+        pageInChap: Int,
+        chapPageCount: Int
+    ): String {
+        return if (chapPageCount > 1 && plain.isNotBlank()) {
+            val sliceLen = (plain.length / chapPageCount.coerceAtLeast(1)).coerceAtLeast(180)
+            val start = (pageInChap * sliceLen).coerceAtMost((plain.length - 1).coerceAtLeast(0))
+            val end = (start + 340).coerceAtMost(plain.length)
+            plain.substring(start, end)
+        } else {
+            "$chapTitle\n\n${plain.take(320)}"
         }
     }
 
@@ -1512,6 +1724,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun renderGridPageFlipCards() {
         val currentBook = book ?: return
+        cancelGridJobs()
         val total = totalNavigableUnits()
         val curUnit = currentNavigableUnit()
         val endExclusive = (gridFlipWindowStart + 9).coerceAtMost(total)
@@ -1520,27 +1733,10 @@ class ReaderActivity : AppCompatActivity() {
         binding.btnGridPrev9.alpha = if (gridFlipWindowStart > 0) 1f else 0.25f
         binding.btnGridNext9.alpha = if (endExclusive < total) 1f else 0.25f
 
-        val fullChapterPlain = if (currentBook.format == BookFormat.TXT) {
-            (txtHtmlCache ?: "").replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
-        } else if (currentBook.format == BookFormat.EPUB && currentChapterPageCount > 1) {
-            val dir = epubDir
-            val ch = chapters.getOrNull(currentChapterIndex)
-            val cf = if (dir != null && ch != null) File(dir, ch.href) else null
-            if (cf != null && cf.exists()) {
-                runCatching {
-                    cf.readText(Charsets.UTF_8)
-                        .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
-                        .replace(Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
-                        .replace(Regex("<[^>]+>"), " ")
-                        .replace(Regex("\\s+"), " ")
-                        .trim()
-                }.getOrDefault(chapterPlainSnippets.getOrNull(currentChapterIndex).orEmpty())
-            } else {
-                chapterPlainSnippets.getOrNull(currentChapterIndex).orEmpty()
-            }
-        } else {
-            chapterPlainSnippets.getOrNull(currentChapterIndex).orEmpty()
-        }
+        val gridTextStripStyle = Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE)
+        val gridTextStripScript = Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE)
+        val gridTextStripTag = Regex("<[^>]+>")
+        val gridTextWhitespace = Regex("\\s+")
 
         binding.pageFlipGridRecyclerView.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -1563,7 +1759,9 @@ class ReaderActivity : AppCompatActivity() {
                     else R.drawable.bg_kindle_layout_box_unselected
                 )
 
+                val targetChapAndPage: Pair<Int, Int>
                 if (currentBook.format == BookFormat.PDF) {
+                    targetChapAndPage = 0 to unitIdx
                     txt.visibility = View.GONE
                     img.visibility = View.VISIBLE
                     img.tag = unitIdx
@@ -1572,40 +1770,81 @@ class ReaderActivity : AppCompatActivity() {
                         img.setImageBitmap(cachedThumb)
                     } else {
                         img.setImageDrawable(null)
-                        lifecycleScope.launch(pdfRenderDispatcher) {
+                        val job = lifecycleScope.launch(pdfRenderDispatcher) {
                             val thumb = renderPdfMiniThumbSync(unitIdx)
                             withContext(Dispatchers.Main) {
-                                if (img.tag == unitIdx) img.setImageBitmap(thumb)
+                                if (!isPdfClosed && img.tag == unitIdx) img.setImageBitmap(thumb)
                             }
                         }
+                        gridThumbJobs.add(job)
                     }
                 } else {
+                    val (chapIdx, pageInChap) = epubPaginator?.fromGlobalPageIndex(unitIdx)
+                        ?: (currentChapterIndex to unitIdx)
+                    targetChapAndPage = chapIdx to pageInChap
+                    val chapCount = epubPaginator?.chapterPageCount(chapIdx)?.coerceAtLeast(1)
+                        ?: currentChapterPageCount.coerceAtLeast(1)
+                    val chapTitle = chapters.getOrNull(chapIdx)?.title ?: currentBook.title
+
                     img.visibility = View.GONE
                     txt.visibility = View.VISIBLE
-                    val previewText = if (currentChapterPageCount > 1 && fullChapterPlain.isNotBlank()) {
-                        val sliceLen = (fullChapterPlain.length / currentChapterPageCount.coerceAtLeast(1)).coerceAtLeast(180)
-                        val start = (unitIdx * sliceLen).coerceAtMost((fullChapterPlain.length - 1).coerceAtLeast(0))
-                        val end = (start + 340).coerceAtMost(fullChapterPlain.length)
-                        fullChapterPlain.substring(start, end)
+                    txt.tag = unitIdx
+                    val cachedPlain = chapterPlainCache.get(chapIdx)
+                    if (cachedPlain != null) {
+                        txt.text = formatGridPreviewSlice(chapTitle, cachedPlain, pageInChap, chapCount)
                     } else {
-                        val chapTitle = chapters.getOrNull(unitIdx)?.title ?: currentBook.title
-                        val snip = chapterPlainSnippets.getOrNull(unitIdx).orEmpty().take(320)
-                        "$chapTitle\n\n$snip"
+                        val fallbackSnip = chapterPlainSnippets.getOrNull(chapIdx).orEmpty().take(240)
+                        txt.text = "$chapTitle\n\n$fallbackSnip"
+                        val dir = epubDir
+                        val ch = chapters.getOrNull(chapIdx)
+                        val textJob = lifecycleScope.launch {
+                            val plain = withContext(Dispatchers.IO) {
+                                chapterPlainCache.get(chapIdx)?.let { return@withContext it }
+                                val loaded = if (currentBook.format == BookFormat.TXT) {
+                                    (txtHtmlCache ?: "")
+                                        .replace(gridTextStripTag, " ")
+                                        .replace(gridTextWhitespace, " ")
+                                        .trim()
+                                } else {
+                                    val cf = if (dir != null && ch != null) File(dir, ch.href) else null
+                                    if (cf != null && cf.exists()) {
+                                        runCatching {
+                                            cf.readText(Charsets.UTF_8)
+                                                .replace(gridTextStripStyle, " ")
+                                                .replace(gridTextStripScript, " ")
+                                                .replace(gridTextStripTag, " ")
+                                                .replace(gridTextWhitespace, " ")
+                                                .trim()
+                                        }.getOrDefault(chapterPlainSnippets.getOrNull(chapIdx).orEmpty())
+                                    } else {
+                                        chapterPlainSnippets.getOrNull(chapIdx).orEmpty()
+                                    }
+                                }
+                                chapterPlainCache.put(chapIdx, loaded)
+                                loaded
+                            }
+                            if (txt.tag == unitIdx) {
+                                txt.text = formatGridPreviewSlice(chapTitle, plain, pageInChap, chapCount)
+                            }
+                        }
+                        gridTextJobs.add(textJob)
                     }
-                    txt.text = previewText
                 }
 
                 holder.itemView.setOnClickListener {
+                    cancelGridJobs()
                     binding.pageFlipGridOverlay.visibility = View.GONE
                     if (currentBook.format == BookFormat.PDF) {
                         goToPdfPage(unitIdx)
-                    } else if (currentChapterPageCount > 1) {
-                        currentPageIndex = unitIdx
-                        jumpToWebViewPage(unitIdx)
                     } else {
-                        currentPageIndex = 0
+                        val (chapIdx, pageInChap) = targetChapAndPage
+                        currentPageIndex = pageInChap
                         pendingGoToLastPage = false
-                        loadEpubChapter(unitIdx)
+                        if (chapIdx == currentChapterIndex) {
+                            jumpToWebViewPage(pageInChap)
+                        } else {
+                            loadEpubChapter(chapIdx)
+                        }
                     }
                     updatePageFlipReturnBadge()
                 }
@@ -1623,10 +1862,8 @@ class ReaderActivity : AppCompatActivity() {
                 val renderer = pdfRenderer ?: return null
                 if (pageIdx !in 0 until pdfPageCount) return null
                 renderer.openPage(pageIdx).use { page ->
-                    val targetW = maxWidthPx.coerceIn(720, 1600)
+                    val (targetW, targetH) = computePdfRenderSize(page.width, page.height, maxWidthPx)
                     val aspect = page.width.toFloat() / page.height.toFloat().coerceAtLeast(1f)
-                    val ratio = page.height.toFloat() / page.width.toFloat().coerceAtLeast(1f)
-                    val targetH = (targetW * ratio).toInt().coerceAtLeast(1)
                     val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                     Canvas(bmp).drawColor(Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -1686,6 +1923,8 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun loadTargetBook() {
+        hasValidBookLayout = false
+        chapterPlainCache.evictAll()
         val bookId = intent.getLongExtra(EXTRA_BOOK_ID, -1L)
         lifecycleScope.launch {
             val loaded: Book? = withContext(Dispatchers.IO) {
@@ -1718,6 +1957,8 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun openEpub(loaded: Book) {
+        hasValidBookLayout = false
+        chapterPlainCache.evictAll()
         binding.btnDisplaySettings.text = "Aa"
         binding.readerWebView.visibility = View.VISIBLE
         binding.pdfPageImage.visibility = View.GONE
@@ -1773,19 +2014,20 @@ class ReaderActivity : AppCompatActivity() {
         val chapter = chapters.getOrNull(chapterIdx) ?: return
         epubChapterLoadJob?.cancel()
         currentChapterIndex = chapterIdx
+        val seq = ++webDocLoadSeq
 
         val chapterFile = File(dir, chapter.href)
         val baseUrl = "file://${chapterFile.parentFile?.absolutePath ?: dir.absolutePath}/"
         epubChapterLoadJob = lifecycleScope.launch {
             val injected = withContext(Dispatchers.IO) {
                 if (!chapterFile.exists()) null
-                else injectKindleStyleAndPagination(chapterFile.readText(Charsets.UTF_8))
+                else injectKindleStyleAndPagination(chapterFile.readText(Charsets.UTF_8), docSeq = seq)
             }
             if (injected == null) {
                 Toast.makeText(this@ReaderActivity, "Bölüm yüklenemedi", Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            if (currentChapterIndex != chapterIdx || isFinishing || isDestroyed) return@launch
+            if (seq != webDocLoadSeq || currentChapterIndex != chapterIdx || isFinishing || isDestroyed) return@launch
             binding.readerWebView.loadDataWithBaseURL(baseUrl, injected, "text/html", "UTF-8", null)
             updateHudInfo()
             updateBookmarkIcon()
@@ -1793,6 +2035,8 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun openTxt(loaded: Book) {
+        hasValidBookLayout = false
+        chapterPlainCache.evictAll()
         binding.btnDisplaySettings.text = "Aa"
         binding.readerWebView.visibility = View.VISIBLE
         binding.pdfPageImage.visibility = View.GONE
@@ -1802,6 +2046,7 @@ class ReaderActivity : AppCompatActivity() {
         refreshStylusUi()
 
         chapters = listOf(EpubChapter(0, loaded.title, ""))
+        val seq = ++webDocLoadSeq
 
         lifecycleScope.launch {
             val file = File(loaded.filePath)
@@ -1827,13 +2072,16 @@ class ReaderActivity : AppCompatActivity() {
                     .joinToString("\n") { "<p>${it.replace("\n", "<br/>")}</p>" }
                 "<!DOCTYPE html><html><head><meta charset='utf-8'/></head><body>$paragraphs</body></html>"
             }
+            if (seq != webDocLoadSeq || isFinishing || isDestroyed) return@launch
             txtHtmlCache = html
-            val styled = injectKindleStyleAndPagination(html)
+            val styled = injectKindleStyleAndPagination(html, docSeq = seq)
             binding.readerWebView.loadDataWithBaseURL(null, styled, "text/html", "UTF-8", null)
         }
     }
 
     private fun openPdf(loaded: Book) {
+        isPdfClosed = false
+        hasValidBookLayout = false
         binding.btnDisplaySettings.text = "Aa"
         binding.readerWebView.visibility = View.GONE
 
@@ -1852,6 +2100,7 @@ class ReaderActivity : AppCompatActivity() {
                 finish()
                 return
             }
+            hasValidBookLayout = true
             synchronized(pdfRenderLock) {
                 pdfRenderer?.openPage(0)?.use { p0 ->
                     defaultPdfPageAspect = (p0.width.toFloat() / p0.height.toFloat().coerceAtLeast(1f)).coerceIn(0.4f, 2.0f)
@@ -1860,7 +2109,8 @@ class ReaderActivity : AppCompatActivity() {
                     }
                 }
             }
-            currentPageIndex = loaded.currentPage.coerceIn(0, pdfPageCount - 1)
+            val initialPage = loaded.currentPage.coerceIn(0, pdfPageCount - 1)
+            currentPageIndex = initialPage
             pdfScrollAdapter = PdfScrollAdapter(loaded)
             binding.pdfScrollRecyclerView.adapter = pdfScrollAdapter
             applyPdfDisplayMode()
@@ -1870,22 +2120,40 @@ class ReaderActivity : AppCompatActivity() {
                 try {
                     PdfTextExtractor.ensureInitialized(this@ReaderActivity)
                     val loadedDoc = PDDocument.load(file)
-                    synchronized(pdfDocLock) {
-                        pdfDocument = loadedDoc
+                    val shouldKeep = synchronized(pdfDocLock) {
+                        if (isPdfClosed || isFinishing || isDestroyed || book?.id != loaded.id) {
+                            false
+                        } else {
+                            pdfDocument = loadedDoc
+                            true
+                        }
                     }
-                    val initialWords = getOrExtractPdfWordsSync(currentPageIndex)
+                    if (!shouldKeep) {
+                        runCatching { loadedDoc.close() }
+                        return@launch
+                    }
+                    val initialWords = getOrExtractPdfWordsSync(initialPage)
                     withContext(Dispatchers.Main) {
+                        if (isPdfClosed || isFinishing || isDestroyed || book?.id != loaded.id) return@withContext
                         if (isPdfScrollMode) {
                             for (i in 0 until binding.pdfScrollRecyclerView.childCount) {
                                 val child = binding.pdfScrollRecyclerView.getChildAt(i)
                                 val vh = binding.pdfScrollRecyclerView.getChildViewHolder(child) as? PdfScrollAdapter.PageVH
                                 vh?.refreshWordsAsync()
                             }
-                        } else {
+                        } else if (currentPageIndex == initialPage) {
                             binding.pdfTextOverlay.setPageData(
                                 initialWords,
-                                db.getHighlightsForPage(loaded.id, currentPageIndex)
+                                db.getHighlightsForPage(loaded.id, initialPage)
                             )
+                        } else {
+                            val activePage = currentPageIndex
+                            val (words, freshHls) = withContext(Dispatchers.IO) {
+                                getOrExtractPdfWordsSync(activePage) to db.getHighlightsForPage(loaded.id, activePage)
+                            }
+                            if (!isPdfClosed && !isPdfScrollMode && currentPageIndex == activePage) {
+                                binding.pdfTextOverlay.setPageData(words, freshHls)
+                            }
                         }
                     }
                 } catch (_: Exception) {
@@ -1951,14 +2219,19 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun renderPdfPage(pageIdx: Int) {
-        if (pdfRenderer == null) return
+        if (pdfRenderer == null || isPdfClosed) return
         val currentBook = book ?: return
         val targetIdx = pageIdx.coerceIn(0, pdfPageCount - 1)
         currentPageIndex = targetIdx
         singlePageRenderJob?.cancel()
+        val token = ++singlePageLoadToken
 
         val targetW = binding.pdfPageImage.width.takeIf { it > 0 }?.coerceIn(720, 1600)
             ?: resources.displayMetrics.widthPixels.coerceIn(720, 1600)
+
+        binding.pdfInkOverlay.prepareForPageLoad(currentBook.id, targetIdx)
+        binding.pdfInkOverlay.stylusModeEnabled = isStylusModeActive
+        binding.pdfInkOverlay.activeTool = activeInkTool
 
         val cachedBmp = pdfBitmapCache.get(targetIdx)?.takeIf { !it.isRecycled }
         if (cachedBmp != null) {
@@ -1966,28 +2239,38 @@ class ReaderActivity : AppCompatActivity() {
             val aspect = cachedBmp.width.toFloat() / cachedBmp.height.toFloat().coerceAtLeast(1f)
             binding.pdfTextOverlay.pageAspectRatio = aspect
             binding.pdfInkOverlay.pageAspectRatio = aspect
+        } else {
+            binding.pdfPageImage.setImageDrawable(null)
+            binding.pdfTextOverlay.setPageData(emptyList(), emptyList())
         }
-
-        binding.pdfInkOverlay.stylusModeEnabled = isStylusModeActive
-        binding.pdfInkOverlay.activeTool = activeInkTool
 
         singlePageRenderJob = lifecycleScope.launch {
             if (cachedBmp == null) {
                 val rendered = withContext(pdfRenderDispatcher) {
                     renderPdfBitmapSync(targetIdx, targetW)
                 }
-                if (currentPageIndex != targetIdx || isPdfScrollMode) return@launch
-                if (rendered != null) {
-                    binding.pdfPageImage.setImageBitmap(rendered.first)
-                    binding.pdfTextOverlay.pageAspectRatio = rendered.second
-                    binding.pdfInkOverlay.pageAspectRatio = rendered.second
+                if (token != singlePageLoadToken || currentPageIndex != targetIdx || isPdfScrollMode || isPdfClosed) {
+                    return@launch
                 }
+                if (rendered == null) {
+                    Toast.makeText(
+                        this@ReaderActivity,
+                        tr("Sayfa ${targetIdx + 1} görüntülenemedi", "Failed to render page ${targetIdx + 1}"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@launch
+                }
+                binding.pdfPageImage.setImageBitmap(rendered.first)
+                binding.pdfTextOverlay.pageAspectRatio = rendered.second
+                binding.pdfInkOverlay.pageAspectRatio = rendered.second
             }
 
             val (strokes, pageHighlights) = withContext(Dispatchers.IO) {
-                db.getPdfStrokes(currentBook.id, targetIdx) to db.getHighlightsForPage(currentBook.id, targetIdx)
+                loadPdfStrokesWithPending(currentBook.id, targetIdx) to db.getHighlightsForPage(currentBook.id, targetIdx)
             }
-            if (currentPageIndex != targetIdx || isPdfScrollMode) return@launch
+            if (token != singlePageLoadToken || currentPageIndex != targetIdx || isPdfScrollMode || isPdfClosed) {
+                return@launch
+            }
 
             binding.pdfInkOverlay.bindPageStrokes(currentBook.id, targetIdx, strokes)
 
@@ -1996,14 +2279,14 @@ class ReaderActivity : AppCompatActivity() {
                 binding.pdfTextOverlay.setPageData(cachedWords, pageHighlights)
             } else {
                 binding.pdfTextOverlay.setPageData(emptyList(), pageHighlights)
-                val words = withContext(Dispatchers.IO) {
-                    getOrExtractPdfWordsSync(targetIdx)
-                }
-                if (currentPageIndex == targetIdx && !isPdfScrollMode) {
-                    binding.pdfTextOverlay.setPageData(
-                        words,
-                        withContext(Dispatchers.IO) { db.getHighlightsForPage(currentBook.id, targetIdx) }
-                    )
+                val hasDoc = synchronized(pdfDocLock) { pdfDocument != null }
+                if (hasDoc) {
+                    val (words, freshHls) = withContext(Dispatchers.IO) {
+                        getOrExtractPdfWordsSync(targetIdx) to db.getHighlightsForPage(currentBook.id, targetIdx)
+                    }
+                    if (token == singlePageLoadToken && currentPageIndex == targetIdx && !isPdfScrollMode && !isPdfClosed) {
+                        binding.pdfTextOverlay.setPageData(words, freshHls)
+                    }
                 }
             }
 
@@ -2027,6 +2310,9 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private fun closePdf() {
+        isPdfClosed = true
+        singlePageLoadToken++
+        cancelGridJobs()
         singlePageRenderJob?.cancel()
         singlePageRenderJob = null
         pdfPrefetchJob?.cancel()
@@ -2169,18 +2455,39 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun saveCurrentProgress() {
         val currentBook = book ?: return
+        if (!hasValidBookLayout) return
         val progress: Float
         val total: Int
+        val isAtBookEnd: Boolean
         if (currentBook.format == BookFormat.PDF) {
-            total = pdfPageCount.coerceAtLeast(1)
+            if (pdfPageCount <= 0) return
+            total = pdfPageCount
             progress = ((currentPageIndex + 1).toFloat() / total) * 100f
+            isAtBookEnd = currentPageIndex >= pdfPageCount - 1
         } else {
-            val paginator = epubPaginator
-            total = paginator?.totalBookPages() ?: currentChapterPageCount.coerceAtLeast(1)
-            progress = paginator?.progressPercent(currentChapterIndex, currentPageIndex)
-                ?: (((currentPageIndex + 1).toFloat() / total) * 100f)
+            val paginator = epubPaginator ?: return
+            total = paginator.totalBookPages()
+            progress = paginator.progressPercent(currentChapterIndex, currentPageIndex)
+            isAtBookEnd = chapters.isNotEmpty() &&
+                currentChapterIndex == chapters.lastIndex &&
+                currentPageIndex >= currentChapterPageCount - 1
         }
-        db.updateReadingProgress(currentBook.id, currentChapterIndex, currentPageIndex, total, progress)
+        val clamped = progress.coerceIn(0f, 100f)
+        db.updateReadingProgress(
+            bookId = currentBook.id,
+            chapterIndex = currentChapterIndex,
+            pageIndex = currentPageIndex,
+            totalPages = total,
+            progress = clamped,
+            markFinished = isAtBookEnd
+        )
+        book = currentBook.copy(
+            currentChapter = currentChapterIndex,
+            currentPage = currentPageIndex,
+            totalPages = total,
+            progress = clamped,
+            isFinished = currentBook.isFinished || isAtBookEnd
+        )
     }
 
     // --- Highlights, Notes, Dictionary, X-Ray, Quote Share ---
@@ -2266,7 +2573,7 @@ class ReaderActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showDictionaryAndTranslationCard(rawText: String) {
+    private fun showDictionaryAndTranslationCard(rawText: String, preferredLangPair: String? = null) {
         val query = rawText.trim()
         if (query.isEmpty()) return
         val currentBook = book
@@ -2274,11 +2581,14 @@ class ReaderActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
-                DictionaryClient.lookupWordOrPhrase(query)
+                DictionaryClient.lookupWordOrPhrase(query, preferredLangPair)
             }
+            val dirLabel = if (res.langPair == "tr|en") "TR → EN" else "EN → TR"
+            val flipPair = if (res.langPair == "tr|en") "en|tr" else "tr|en"
+            val flipLabel = if (res.langPair == "tr|en") "EN → TR" else "TR → EN"
             val msg = buildString {
                 if (res.translation.isNotBlank()) {
-                    append("Çeviri:\n").append(res.translation).append("\n\n")
+                    append("Çeviri ($dirLabel):\n").append(res.translation).append("\n\n")
                 }
                 if (res.definition.isNotBlank()) {
                     append(res.definition)
@@ -2303,6 +2613,9 @@ class ReaderActivity : AppCompatActivity() {
                     clearAnySelection()
                     Toast.makeText(this@ReaderActivity, "Kavramlara eklendi", Toast.LENGTH_SHORT).show()
                 }
+                .setNeutralButton(flipLabel) { _, _ ->
+                    showDictionaryAndTranslationCard(query, flipPair)
+                }
                 .setNegativeButton("Kapat") { _, _ -> clearAnySelection() }
                 .show()
         }
@@ -2316,14 +2629,14 @@ class ReaderActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             val report = withContext(Dispatchers.IO) {
-                val results = mutableListOf<Pair<Int, String>>()
+                val results = mutableListOf<SearchMatch>()
                 var totalCount = 0
                 val lowerT = term.lowercase()
 
                 when (currentBook.format) {
                     BookFormat.PDF -> {
                         val doc = synchronized(pdfDocLock) { pdfDocument }
-                            ?: return@withContext 0 to emptyList<Pair<Int, String>>()
+                            ?: return@withContext 0 to emptyList<SearchMatch>()
                         for (p in 0 until pdfPageCount) {
                             val plain = synchronized(pdfDocLock) {
                                 PdfTextExtractor.extractPagePlainText(doc, p)
@@ -2343,31 +2656,42 @@ class ReaderActivity : AppCompatActivity() {
                                 idx = lowerPlain.indexOf(lowerT, idx + term.length)
                             }
                             if (pageHits > 0) {
-                                results.add(p to "Sayfa ${p + 1} ($pageHits kez): …$firstSnippet…")
+                                results.add(SearchMatch(p, 0, "Sayfa ${p + 1} ($pageHits kez): …$firstSnippet…"))
                             }
                         }
                     }
                     BookFormat.TXT -> {
-                        val plain = (txtHtmlCache ?: "").replace(Regex("<[^>]+>"), " ")
-                        var idx = plain.lowercase().indexOf(lowerT)
+                        val plain = (txtHtmlCache ?: "")
+                            .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+                            .replace(Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
+                            .replace(Regex("<[^>]+>"), " ")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                        val lowerPlain = plain.lowercase()
+                        var idx = lowerPlain.indexOf(lowerT)
+                        var occ = 0
                         while (idx >= 0) {
                             totalCount++
                             if (results.size < 25) {
                                 val s = (idx - 30).coerceAtLeast(0)
                                 val e = (idx + term.length + 45).coerceAtMost(plain.length)
-                                results.add(0 to "…${plain.substring(s, e).trim()}…")
+                                results.add(SearchMatch(0, occ, "…${plain.substring(s, e).trim()}…"))
                             }
-                            idx = plain.lowercase().indexOf(lowerT, idx + term.length)
+                            occ++
+                            idx = lowerPlain.indexOf(lowerT, idx + term.length)
                         }
                     }
                     BookFormat.EPUB -> {
-                        val dir = epubDir ?: return@withContext 0 to emptyList<Pair<Int, String>>()
+                        val dir = epubDir ?: return@withContext 0 to emptyList<SearchMatch>()
                         for (chap in chapters) {
                             val f = File(dir, chap.href)
                             if (!f.exists()) continue
                             val plain = f.readText(Charsets.UTF_8)
+                                .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+                                .replace(Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
                                 .replace(Regex("<[^>]+>"), " ")
                                 .replace(Regex("\\s+"), " ")
+                                .trim()
                             val lowerPlain = plain.lowercase()
                             var chapHits = 0
                             var firstSnippet = ""
@@ -2383,7 +2707,7 @@ class ReaderActivity : AppCompatActivity() {
                                 idx = lowerPlain.indexOf(lowerT, idx + term.length)
                             }
                             if (chapHits > 0) {
-                                results.add(chap.index to "${chap.title} ($chapHits kez): …$firstSnippet…")
+                                results.add(SearchMatch(chap.index, 0, "${chap.title} ($chapHits kez): …$firstSnippet…"))
                             }
                         }
                     }
@@ -2398,13 +2722,21 @@ class ReaderActivity : AppCompatActivity() {
             } else {
                 AlertDialog.Builder(this@ReaderActivity)
                     .setTitle("X-Ray: \"$term\" ($total geçiş)")
-                    .setItems(items.map { it.second }.toTypedArray()) { _, which ->
-                        if (currentBook.format == BookFormat.PDF) {
-                            goToPdfPage(items[which].first)
-                        } else {
-                            currentPageIndex = 0
-                            pendingGoToLastPage = false
-                            loadEpubChapter(items[which].first)
+                    .setItems(items.map { it.label }.toTypedArray()) { _, which ->
+                        val hit = items[which]
+                        when (currentBook.format) {
+                            BookFormat.PDF -> goToPdfPage(hit.chapterOrPage)
+                            BookFormat.TXT -> jumpToSearchMatchInWebView(term, hit.occurrenceInUnit)
+                            BookFormat.EPUB -> {
+                                if (hit.chapterOrPage == currentChapterIndex) {
+                                    jumpToSearchMatchInWebView(term, hit.occurrenceInUnit)
+                                } else {
+                                    pendingSearchJump = term to hit.occurrenceInUnit
+                                    currentPageIndex = 0
+                                    pendingGoToLastPage = false
+                                    loadEpubChapter(hit.chapterOrPage)
+                                }
+                            }
                         }
                     }
                     .setNegativeButton("Kapat", null)
@@ -2585,17 +2917,52 @@ class ReaderActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun performInBookSearch(query: String) {
+    private data class SearchMatch(
+        val chapterOrPage: Int,
+        val occurrenceInUnit: Int,
+        val label: String
+    )
+
+    private data class SearchBatch(
+        val matches: List<SearchMatch>,
+        val nextPdfStartPage: Int?
+    )
+
+    private fun jumpToSearchMatchInWebView(
+        query: String,
+        occurrenceIdx: Int,
+        expectedSeq: Long = webDocLoadSeq
+    ) {
+        if (book?.format == BookFormat.PDF || expectedSeq != webDocLoadSeq) return
+        val qLiteral = JSONObject.quote(query)
+        binding.readerWebView.evaluateJavascript("window.__prJumpToSearchMatch($qLiteral, $occurrenceIdx)") { res ->
+            if (expectedSeq != webDocLoadSeq || book?.format == BookFormat.PDF) return@evaluateJavascript
+            val jumpedPage = res?.trim('"')?.toIntOrNull()
+            if (jumpedPage != null && jumpedPage >= 0) {
+                currentPageIndex = jumpedPage.coerceIn(0, (currentChapterPageCount - 1).coerceAtLeast(0))
+            }
+            updateHudInfo()
+            updateBookmarkIcon()
+            saveCurrentProgress()
+        }
+    }
+
+    private fun performInBookSearch(query: String, pdfStartPage: Int = 0) {
         val currentBook = book ?: return
+        inBookSearchJob?.cancel()
         Toast.makeText(this, tr("Aranıyor…", "Searching…"), Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            val matches = withContext(Dispatchers.IO) {
-                val results = mutableListOf<Pair<Int, String>>()
+        inBookSearchJob = lifecycleScope.launch {
+            val batch = withContext(Dispatchers.IO) {
+                val results = mutableListOf<SearchMatch>()
+                var nextStart: Int? = null
                 val lowerQ = query.lowercase()
+                val step = query.length.coerceAtLeast(1)
                 when (currentBook.format) {
                     BookFormat.PDF -> {
-                        val doc = synchronized(pdfDocLock) { pdfDocument } ?: return@withContext emptyList()
-                        for (p in 0 until pdfPageCount) {
+                        val doc = synchronized(pdfDocLock) { pdfDocument }
+                            ?: return@withContext SearchBatch(emptyList(), null)
+                        val startP = pdfStartPage.coerceIn(0, pdfPageCount)
+                        for (p in startP until pdfPageCount) {
                             val plain = synchronized(pdfDocLock) {
                                 PdfTextExtractor.extractPagePlainText(doc, p)
                             }.replace(Regex("\\s+"), " ")
@@ -2603,53 +2970,105 @@ class ReaderActivity : AppCompatActivity() {
                             if (idx >= 0) {
                                 val start = (idx - 25).coerceAtLeast(0)
                                 val end = (idx + query.length + 45).coerceAtMost(plain.length)
-                                results.add(p to "Sayfa ${p + 1}: …${plain.substring(start, end).trim()}…")
+                                results.add(SearchMatch(p, 0, "Sayfa ${p + 1}: …${plain.substring(start, end).trim()}…"))
                             }
-                            if (results.size >= 30) break
+                            if (results.size >= 50) {
+                                if (p < pdfPageCount - 1) nextStart = p + 1
+                                break
+                            }
                         }
                     }
                     BookFormat.TXT -> {
-                        val plain = (txtHtmlCache ?: "").replace(Regex("<[^>]+>"), " ")
-                        val idx = plain.lowercase().indexOf(lowerQ)
-                        if (idx >= 0) {
+                        val plain = (txtHtmlCache ?: "")
+                            .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+                            .replace(Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
+                            .replace(Regex("<[^>]+>"), " ")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                        val lowerPlain = plain.lowercase()
+                        var idx = lowerPlain.indexOf(lowerQ)
+                        var occ = 0
+                        while (idx >= 0 && results.size < 100) {
                             val start = (idx - 30).coerceAtLeast(0)
                             val end = (idx + query.length + 50).coerceAtMost(plain.length)
-                            results.add(0 to "…${plain.substring(start, end).trim()}…")
+                            results.add(SearchMatch(0, occ, "…${plain.substring(start, end).trim()}…"))
+                            occ++
+                            idx = lowerPlain.indexOf(lowerQ, idx + step)
                         }
                     }
                     BookFormat.EPUB -> {
-                        val dir = epubDir ?: return@withContext emptyList()
+                        val dir = epubDir ?: return@withContext SearchBatch(emptyList(), null)
                         for (chap in chapters) {
                             val f = File(dir, chap.href)
                             if (!f.exists()) continue
                             val plain = f.readText(Charsets.UTF_8)
+                                .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+                                .replace(Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
                                 .replace(Regex("<[^>]+>"), " ")
                                 .replace(Regex("\\s+"), " ")
-                            val idx = plain.lowercase().indexOf(lowerQ)
-                            if (idx >= 0) {
+                                .trim()
+                            val lowerPlain = plain.lowercase()
+                            var idx = lowerPlain.indexOf(lowerQ)
+                            var chapOcc = 0
+                            while (idx >= 0 && results.size < 100) {
                                 val start = (idx - 25).coerceAtLeast(0)
                                 val end = (idx + query.length + 45).coerceAtMost(plain.length)
-                                results.add(chap.index to "${chap.title}: …${plain.substring(start, end).trim()}…")
+                                results.add(
+                                    SearchMatch(
+                                        chap.index,
+                                        chapOcc,
+                                        "${chap.title}: …${plain.substring(start, end).trim()}…"
+                                    )
+                                )
+                                chapOcc++
+                                idx = lowerPlain.indexOf(lowerQ, idx + step)
                             }
-                            if (results.size >= 25) break
+                            if (results.size >= 100) break
                         }
                     }
                 }
-                results
+                SearchBatch(results, nextStart)
             }
-            if (matches.isEmpty()) {
+            val matches = batch.matches
+            val nextPdfStart = batch.nextPdfStartPage
+            if (matches.isEmpty() && nextPdfStart == null) {
                 Toast.makeText(this@ReaderActivity, "\"$query\" bulunamadı", Toast.LENGTH_SHORT).show()
             } else {
-                val labels = matches.map { it.second }.toTypedArray()
+                val labelList = matches.map { it.label }.toMutableList()
+                if (nextPdfStart != null) {
+                    labelList.add(
+                        tr(
+                            "Daha fazla sonuç ara (Sayfa ${nextPdfStart + 1}+)…",
+                            "Search more results (Page ${nextPdfStart + 1}+)…"
+                        )
+                    )
+                }
+                val title = if (nextPdfStart != null) {
+                    "${matches.size}+ ${tr("sonuç bulundu", "results found")}"
+                } else {
+                    "${matches.size} ${tr("sonuç bulundu", "results found")}"
+                }
                 AlertDialog.Builder(this@ReaderActivity)
-                    .setTitle("${matches.size} ${tr("sonuç bulundu", "results found")}")
-                    .setItems(labels) { _, which ->
-                        if (currentBook.format == BookFormat.PDF) {
-                            goToPdfPage(matches[which].first)
-                        } else {
-                            currentPageIndex = 0
-                            pendingGoToLastPage = false
-                            loadEpubChapter(matches[which].first)
+                    .setTitle(title)
+                    .setItems(labelList.toTypedArray()) { _, which ->
+                        if (nextPdfStart != null && which == matches.size) {
+                            performInBookSearch(query, pdfStartPage = nextPdfStart)
+                            return@setItems
+                        }
+                        val hit = matches[which]
+                        when (currentBook.format) {
+                            BookFormat.PDF -> goToPdfPage(hit.chapterOrPage)
+                            BookFormat.TXT -> jumpToSearchMatchInWebView(query, hit.occurrenceInUnit)
+                            BookFormat.EPUB -> {
+                                if (hit.chapterOrPage == currentChapterIndex) {
+                                    jumpToSearchMatchInWebView(query, hit.occurrenceInUnit)
+                                } else {
+                                    pendingSearchJump = query to hit.occurrenceInUnit
+                                    currentPageIndex = 0
+                                    pendingGoToLastPage = false
+                                    loadEpubChapter(hit.chapterOrPage)
+                                }
+                            }
                         }
                         toggleHud(false)
                     }
@@ -2669,7 +3088,9 @@ class ReaderActivity : AppCompatActivity() {
                 "${tr("Sayfa", "Page")} ${currentPageIndex + 1}"
             } else {
                 val chap = chapters.getOrNull(currentChapterIndex)?.title ?: "Bölüm ${currentChapterIndex + 1}"
-                "$chap · ${tr("Sayfa", "Page")} ${currentPageIndex + 1}"
+                val globalPageNum = (epubPaginator?.toGlobalPageIndex(currentChapterIndex, currentPageIndex)
+                    ?: currentPageIndex) + 1
+                "$chap · ${tr("Sayfa", "Page")} $globalPageNum"
             }
             db.addBookmark(
                 Bookmark(
@@ -2765,6 +3186,9 @@ class ReaderActivity : AppCompatActivity() {
         refreshSettingsUi()
         applyThemeToChrome()
         if (reloadSurface) {
+            if (book?.format != BookFormat.PDF && hasValidBookLayout && currentChapterPageCount > 1) {
+                pendingPreserveRatio = currentPageIndex.toFloat() / currentChapterPageCount.toFloat()
+            }
             epubPaginator?.resetMeasurements(settings.fontSizeSp, settings.lineHeight, settings.marginPx)
             reloadActiveBookSurface()
         }
@@ -2879,7 +3303,7 @@ class ReaderActivity : AppCompatActivity() {
         binding.footerRightText.setTextColor(fg)
     }
 
-    internal fun injectKindleStyleAndPagination(rawHtml: String): String {
+    internal fun injectKindleStyleAndPagination(rawHtml: String, docSeq: Long = 0L): String {
         val bgHex = when (settings.theme) {
             ReaderSettings.THEME_WARM -> "#F5F2EB"
             ReaderSettings.THEME_DARK -> "#111111"
@@ -2985,6 +3409,7 @@ class ReaderActivity : AppCompatActivity() {
                 }
             </style>
             <script>
+                window.__prDocSeq = $docSeq;
                 window.__prMarginPx = $margin;
                 window.__prPageWidth = 1;
                 window.__prPageCount = 1;
@@ -3058,7 +3483,7 @@ class ReaderActivity : AppCompatActivity() {
                     var pages = window.__prRelayout();
                     var words = window.__prGetWordCount();
                     if (window.PaperReaderBridge && window.PaperReaderBridge.onLayoutMeasured) {
-                        window.PaperReaderBridge.onLayoutMeasured(pages, words);
+                        window.PaperReaderBridge.onLayoutMeasured(pages, words, window.__prDocSeq || 0);
                     }
                 };
                 var __prResizeTimer = null;
@@ -3211,6 +3636,62 @@ class ReaderActivity : AppCompatActivity() {
                         return -1;
                     }
                 };
+                window.__prJumpToSearchMatch = function(query, occurrenceIdx) {
+                    try {
+                        var pages = window.__prRelayout();
+                        var needleRaw = (query || "").trim();
+                        var needle = window.__prCompactStr(needleRaw);
+                        if (!needle) return -1;
+                        var tm = window.__prBuildCompactMap();
+                        var hay = tm.compact;
+                        function findOcc(hStr, nStr, occ) {
+                            var from = 0;
+                            var last = -1;
+                            for (var i = 0; i <= occ; i++) {
+                                var idx = hStr.indexOf(nStr, from);
+                                if (idx < 0) return -1;
+                                last = idx;
+                                from = idx + Math.max(1, nStr.length);
+                            }
+                            return last;
+                        }
+                        var targetOcc = Math.max(0, occurrenceIdx || 0);
+                        var found = -1;
+                        var lHay = hay.toLowerCase();
+                        var lNeedle = needle.toLowerCase();
+                        if (lHay.length === hay.length && lNeedle.length === needle.length) {
+                            found = findOcc(lHay, lNeedle, targetOcc);
+                        }
+                        if (found < 0) {
+                            var trHay = hay.toLocaleLowerCase('tr-TR');
+                            var trNeedle = needle.toLocaleLowerCase('tr-TR');
+                            if (trHay.length === hay.length && trNeedle.length === needle.length) {
+                                found = findOcc(trHay, trNeedle, targetOcc);
+                            }
+                        }
+                        if (found < 0) found = findOcc(hay, needle, targetOcc);
+                        if (found < 0) return -1;
+                        var startEntry = tm.map[found];
+                        var endEntry = tm.map[Math.min(tm.map.length - 1, found + needle.length - 1)];
+                        if (!startEntry || !endEntry) return -1;
+                        var startNode = tm.nodes[startEntry.nIdx];
+                        var endNode = tm.nodes[endEntry.nIdx];
+                        if (!startNode || !endNode) return -1;
+                        var range = document.createRange();
+                        range.setStart(startNode, Math.min(startEntry.off, (startNode.nodeValue || "").length));
+                        range.setEnd(endNode, Math.min(endEntry.off + 1, (endNode.nodeValue || "").length));
+                        var rects = range.getClientRects();
+                        var rect = (rects && rects.length > 0) ? rects[0] : range.getBoundingClientRect();
+                        var W = window.__prPageWidth || Math.floor(document.documentElement.clientWidth || window.innerWidth || 1);
+                        var bodyScroll = document.body ? document.body.scrollLeft : 0;
+                        var absLeft = rect.left + bodyScroll;
+                        var targetPage = Math.max(0, Math.min(pages - 1, Math.floor(absLeft / W)));
+                        window.__prGoToPage(targetPage);
+                        return targetPage;
+                    } catch (e) {
+                        return -1;
+                    }
+                };
             </script>
         """.trimIndent()
 
@@ -3243,7 +3724,9 @@ class ReaderActivity : AppCompatActivity() {
             private val textOverlay: PdfTextSelectionOverlayView = itemView.findViewById(R.id.scrollPdfTextOverlay)
             private val inkOverlay: PdfInkOverlayView = itemView.findViewById(R.id.scrollPdfInkOverlay)
             private val pageLabel: TextView = itemView.findViewById(R.id.scrollPdfPageLabel)
-            private var boundPageIndex: Int = 0
+            private var boundPageIndex: Int = -1
+            private var bindToken: Long = 0L
+            private var wordsAppliedForPage: Int = -1
             private var bindJob: Job? = null
 
             init {
@@ -3252,15 +3735,20 @@ class ReaderActivity : AppCompatActivity() {
                     pageIdxProvider = { boundPageIndex },
                     singlePageMode = false
                 )
-                inkOverlay.onStrokesChanged = { updated ->
+                inkOverlay.onStrokesChanged = { bId, pIdx, updated ->
                     lastEditedInkOverlay = inkOverlay
-                    db.replacePdfStrokesForPage(pdfBook.id, boundPageIndex, updated)
+                    lastEditedInkPageIndex = pIdx
+                    enqueueInkStrokeSave(bId, pIdx, updated)
                 }
             }
 
             fun cancelBind() {
+                bindToken++
                 bindJob?.cancel()
                 bindJob = null
+                boundPageIndex = -1
+                wordsAppliedForPage = -1
+                inkOverlay.prepareForPageLoad(0L, -1)
             }
 
             fun inkOverlayView(): PdfInkOverlayView = inkOverlay
@@ -3272,21 +3760,26 @@ class ReaderActivity : AppCompatActivity() {
 
             fun refreshWordsAsync() {
                 val pIdx = boundPageIndex
-                if (pdfWordCache.get(pIdx) != null) return
+                if (pIdx < 0 || wordsAppliedForPage == pIdx) return
+                val token = bindToken
                 lifecycleScope.launch {
                     val (extracted, savedHls) = withContext(Dispatchers.IO) {
                         getOrExtractPdfWordsSync(pIdx) to db.getHighlightsForPage(pdfBook.id, pIdx)
                     }
-                    if (boundPageIndex == pIdx) {
+                    if (token == bindToken && boundPageIndex == pIdx && !isPdfClosed) {
                         textOverlay.setPageData(extracted, savedHls)
+                        wordsAppliedForPage = pIdx
                     }
                 }
             }
 
             fun bind(pageIdx: Int) {
                 bindJob?.cancel()
+                val token = ++bindToken
                 boundPageIndex = pageIdx
+                wordsAppliedForPage = -1
                 pageLabel.text = tr("Sayfa ${pageIdx + 1} / $pdfPageCount", "Page ${pageIdx + 1} / $pdfPageCount")
+                inkOverlay.prepareForPageLoad(pdfBook.id, pageIdx)
                 inkOverlay.stylusModeEnabled = isStylusModeActive
                 inkOverlay.activeTool = activeInkTool
 
@@ -3302,11 +3795,12 @@ class ReaderActivity : AppCompatActivity() {
                 } else {
                     val estAspect = synchronized(pdfPageAspectCache) { pdfPageAspectCache.get(pageIdx) }
                         ?: defaultPdfPageAspect
-                    val estH = (targetW / estAspect.coerceAtLeast(0.3f)).toInt().coerceIn(300, 4000)
+                    val estH = (targetW / estAspect.coerceAtLeast(0.3f)).toInt().coerceIn(300, 2400)
                     pageImage.setImageDrawable(null)
                     pageImage.minimumHeight = estH
                     textOverlay.pageAspectRatio = estAspect
                     inkOverlay.pageAspectRatio = estAspect
+                    textOverlay.setPageData(emptyList(), emptyList())
                 }
 
                 bindJob = lifecycleScope.launch {
@@ -3314,33 +3808,35 @@ class ReaderActivity : AppCompatActivity() {
                         val rendered = withContext(pdfRenderDispatcher) {
                             renderPdfBitmapSync(pageIdx, targetW)
                         }
-                        if (boundPageIndex == pageIdx && rendered != null) {
-                            pageImage.minimumHeight = 0
-                            pageImage.setImageBitmap(rendered.first)
-                            textOverlay.pageAspectRatio = rendered.second
-                            inkOverlay.pageAspectRatio = rendered.second
-                        }
+                        if (token != bindToken || boundPageIndex != pageIdx || isPdfClosed) return@launch
+                        if (rendered == null) return@launch
+                        pageImage.minimumHeight = 0
+                        pageImage.setImageBitmap(rendered.first)
+                        textOverlay.pageAspectRatio = rendered.second
+                        inkOverlay.pageAspectRatio = rendered.second
                     }
 
                     val (strokes, savedHls) = withContext(Dispatchers.IO) {
-                        db.getPdfStrokes(pdfBook.id, pageIdx) to db.getHighlightsForPage(pdfBook.id, pageIdx)
+                        loadPdfStrokesWithPending(pdfBook.id, pageIdx) to db.getHighlightsForPage(pdfBook.id, pageIdx)
                     }
-                    if (boundPageIndex != pageIdx) return@launch
+                    if (token != bindToken || boundPageIndex != pageIdx || isPdfClosed) return@launch
                     inkOverlay.bindPageStrokes(pdfBook.id, pageIdx, strokes)
 
                     val cachedWords = pdfWordCache.get(pageIdx)
                     if (cachedWords != null) {
                         textOverlay.setPageData(cachedWords, savedHls)
+                        wordsAppliedForPage = pageIdx
                     } else {
                         textOverlay.setPageData(emptyList(), savedHls)
-                        val extracted = withContext(Dispatchers.IO) {
-                            getOrExtractPdfWordsSync(pageIdx)
-                        }
-                        if (boundPageIndex == pageIdx) {
-                            textOverlay.setPageData(
-                                extracted,
-                                withContext(Dispatchers.IO) { db.getHighlightsForPage(pdfBook.id, pageIdx) }
-                            )
+                        val hasDoc = synchronized(pdfDocLock) { pdfDocument != null }
+                        if (hasDoc) {
+                            val (extracted, freshHls) = withContext(Dispatchers.IO) {
+                                getOrExtractPdfWordsSync(pageIdx) to db.getHighlightsForPage(pdfBook.id, pageIdx)
+                            }
+                            if (token == bindToken && boundPageIndex == pageIdx && !isPdfClosed) {
+                                textOverlay.setPageData(extracted, freshHls)
+                                wordsAppliedForPage = pageIdx
+                            }
                         }
                     }
 
@@ -3379,14 +3875,16 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun onLayoutMeasured(pageCount: Int, wordCount: Int) {
+        fun onLayoutMeasured(pageCount: Int, wordCount: Int, docSeq: Long) {
             runOnUiThread {
                 if (book?.format == BookFormat.PDF || isFinishing || isDestroyed) return@runOnUiThread
+                if (docSeq != webDocLoadSeq) return@runOnUiThread
                 val safePages = pageCount.coerceAtLeast(1)
                 if (safePages != currentChapterPageCount) {
-                    onWebViewLayoutMeasured(safePages, wordCount.coerceAtLeast(0), preserveRatio = true)
+                    onWebViewLayoutMeasured(safePages, wordCount.coerceAtLeast(0), preserveRatio = true, expectedSeq = docSeq)
                 } else {
-                    if (wordCount > 0) chapterWordCount = wordCount
+                    if (wordCount >= 0) chapterWordCount = wordCount
+                    hasValidBookLayout = true
                     epubPaginator?.recordMeasuredChapter(currentChapterIndex, safePages, chapterWordCount)
                     binding.readerWebView.evaluateJavascript("window.__prGoToPage($currentPageIndex)", null)
                     updateHudInfo()
@@ -3414,11 +3912,57 @@ class ReaderActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_BOOK_ID = "extra_book_id"
         const val EXTRA_FORCE_STYLUS_MODE = "extra_force_stylus_mode"
+        private const val MAX_PDF_RENDER_HEIGHT = 2400
+        private const val MAX_PDF_RENDER_PIXELS = 1600 * 2400
 
         private val VIEWPORT_META_REGEX = Regex(
             "<meta\\s+[^>]*name\\s*=\\s*[\"']viewport[\"'][^>]*>",
             RegexOption.IGNORE_CASE
         )
+
+        internal fun computePdfRenderSize(pageWidth: Int, pageHeight: Int, maxWidthPx: Int): Pair<Int, Int> {
+            val clampedW = maxWidthPx.coerceIn(720, 1600)
+            if (pageWidth <= 0 || pageHeight <= 0) return clampedW to clampedW
+            var w = clampedW.toDouble()
+            var h = w * (pageHeight.toDouble() / pageWidth.toDouble())
+            if (h > MAX_PDF_RENDER_HEIGHT.toDouble()) {
+                val scale = MAX_PDF_RENDER_HEIGHT.toDouble() / h
+                w *= scale
+                h *= scale
+            }
+            val pixels = w * h
+            if (pixels > MAX_PDF_RENDER_PIXELS.toDouble()) {
+                val scale = kotlin.math.sqrt(MAX_PDF_RENDER_PIXELS.toDouble() / pixels)
+                w *= scale
+                h *= scale
+            }
+            return w.roundToInt().coerceAtLeast(1) to h.roundToInt().coerceAtLeast(1)
+        }
+
+        internal fun selectMostVisiblePage(
+            visibleChildren: List<Triple<Int, Int, Int>>,
+            viewportTop: Int,
+            viewportBottom: Int
+        ): Int {
+            val viewportMid = (viewportTop + viewportBottom) * 0.5
+            var bestPos = -1
+            var bestOverlap = -1
+            var bestDist = Double.MAX_VALUE
+            for ((pos, top, bottom) in visibleChildren) {
+                if (pos < 0) continue
+                val overlap = (min(bottom, viewportBottom) - maxOf(top, viewportTop)).coerceAtLeast(0)
+                val dist = abs(((top + bottom) * 0.5) - viewportMid)
+                val isBetter = overlap > bestOverlap ||
+                    (overlap == bestOverlap && dist < bestDist) ||
+                    (overlap == bestOverlap && dist == bestDist && (bestPos < 0 || pos < bestPos))
+                if (isBetter) {
+                    bestPos = pos
+                    bestOverlap = overlap
+                    bestDist = dist
+                }
+            }
+            return bestPos
+        }
 
         internal fun stripExistingViewportMeta(rawHtml: String): String {
             return rawHtml.replace(VIEWPORT_META_REGEX, "")

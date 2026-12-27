@@ -174,4 +174,48 @@ class KindleFeaturesTest {
         assertEquals(1, BookAdapter.calculateInSampleSize(200, 300, 360, 560))
         assertEquals(1, BookAdapter.calculateInSampleSize(0, 0, 360, 560))
     }
+
+    @Test
+    fun capsTallPdfRenderDimensionsWithinMemoryBudget() {
+        val (normW, normH) = ReaderActivity.computePdfRenderSize(600, 800, 1200)
+        assertEquals(1200, normW)
+        assertEquals(1600, normH)
+
+        val (wideW, wideH) = ReaderActivity.computePdfRenderSize(1000, 500, 1800)
+        assertEquals(1600, wideW)
+        assertEquals(800, wideH)
+
+        val (tallW, tallH) = ReaderActivity.computePdfRenderSize(600, 6000, 1200)
+        assertTrue("Tall page height must be capped at 2400, got $tallH", tallH <= 2400)
+        assertTrue("Tall page pixels must stay within budget, got ${tallW * tallH}", tallW * tallH <= 1600 * 2400)
+        assertTrue(tallW >= 1 && tallH >= 1)
+    }
+
+    @Test
+    fun selectsMostVisiblePageByOverlapArea() {
+        // Page 10 has 5% (50px) visible at top, Page 11 has 95% (950px) visible
+        val pages = listOf(
+            Triple(10, -950, 50),
+            Triple(11, 50, 1000)
+        )
+        assertEquals(11, ReaderActivity.selectMostVisiblePage(pages, 0, 1000))
+
+        // Exact tie breaks by distance to viewport center, then smallest index
+        val tie = listOf(
+            Triple(4, 0, 500),
+            Triple(5, 500, 1000)
+        )
+        assertEquals(4, ReaderActivity.selectMostVisiblePage(tie, 0, 1000))
+
+        assertEquals(-1, ReaderActivity.selectMostVisiblePage(emptyList(), 0, 1000))
+    }
+
+    @Test
+    fun detectsLikelyTurkishAndEnglishText() {
+        assertEquals("tr", DictionaryClient.detectLikelyLanguage("Bugün çok güzel bir kitap okudum."))
+        assertEquals("tr", DictionaryClient.detectLikelyLanguage("IŞIK"))
+        assertEquals("tr", DictionaryClient.detectLikelyLanguage("ve bir bu kitap"))
+        assertEquals("en", DictionaryClient.detectLikelyLanguage("This is the book that we read."))
+        assertEquals("unknown", DictionaryClient.detectLikelyLanguage("xyz"))
+    }
 }

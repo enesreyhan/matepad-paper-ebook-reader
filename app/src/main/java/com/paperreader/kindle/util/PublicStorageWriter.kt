@@ -12,20 +12,78 @@ import java.io.FileOutputStream
 
 object PublicStorageWriter {
 
+    fun sanitizeExportFileName(raw: String, fallback: String = "Kitap"): String {
+        val cleaned = raw
+            .replace("..", "")
+            .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F\\u007F]"), "")
+            .trim()
+            .trim('.')
+            .trim()
+            .take(70)
+            .trim()
+            .trimEnd('.')
+            .trim()
+        return cleaned.ifEmpty { fallback }
+    }
+
+    fun readTextFromDocuments(
+        context: Context,
+        fileName: String,
+        subFolder: String? = null
+    ): String {
+        val cleanSub = subFolder?.trim()?.trim('/')?.replace("..", "")?.takeIf { it.isNotEmpty() }
+        val relPath = if (cleanSub == null) {
+            Environment.DIRECTORY_DOCUMENTS
+        } else {
+            "${Environment.DIRECTORY_DOCUMENTS}/$cleanSub"
+        }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val existingUri = findExistingDocumentUri(context, fileName, relPath) ?: return ""
+            try {
+                context.contentResolver.openInputStream(existingUri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                }.orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+        } else {
+            val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+            val dir = if (cleanSub == null) docs else File(docs, cleanSub)
+            val target = File(dir, fileName)
+            if (target.exists() && target.isFile) {
+                try {
+                    target.readText(Charsets.UTF_8)
+                } catch (_: Exception) {
+                    ""
+                }
+            } else {
+                ""
+            }
+        }
+    }
+
     fun writeTextToDocuments(
         context: Context,
         fileName: String,
         content: String,
-        append: Boolean = false
+        append: Boolean = false,
+        mimeType: String = if (fileName.endsWith(".md", ignoreCase = true)) "text/markdown" else "text/plain",
+        subFolder: String? = null
     ): String {
+        val cleanSub = subFolder?.trim()?.trim('/')?.replace("..", "")?.takeIf { it.isNotEmpty() }
+        val relPath = if (cleanSub == null) {
+            Environment.DIRECTORY_DOCUMENTS
+        } else {
+            "${Environment.DIRECTORY_DOCUMENTS}/$cleanSub"
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val collection = MediaStore.Files.getContentUri("external")
-            val existingUri = findExistingDocumentUri(context, fileName)
+            val existingUri = findExistingDocumentUri(context, fileName, relPath)
 
             val finalContent = if (append && existingUri != null) {
                 val old = try {
-                    resolver.openInputStream(existingUri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    resolver.openInputStream(existingUri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                 } catch (_: Exception) {
                     ""
                 }
@@ -38,24 +96,25 @@ object PublicStorageWriter {
                 resolver.openOutputStream(existingUri, "wt")?.use { out ->
                     out.write(finalContent.toByteArray(Charsets.UTF_8))
                 } ?: throw IllegalStateException("Dosya güncellenemedi: $fileName")
-                return "Documents/$fileName"
+                return "$relPath/$fileName"
             }
 
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
             }
             val uri = resolver.insert(collection, values)
                 ?: throw IllegalStateException("Documents klasöründe dosya oluşturulamadı")
             resolver.openOutputStream(uri)?.use { out ->
                 out.write(finalContent.toByteArray(Charsets.UTF_8))
             } ?: throw IllegalStateException("Dosyaya yazılamadı")
-            return "Documents/$fileName"
+            return "$relPath/$fileName"
         } else {
             val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-            docs.mkdirs()
-            val out = File(docs, fileName)
+            val dir = if (cleanSub == null) docs else File(docs, cleanSub)
+            dir.mkdirs()
+            val out = File(dir, fileName)
             if (append && out.exists()) {
                 out.appendText(content, Charsets.UTF_8)
             } else {
@@ -125,12 +184,16 @@ object PublicStorageWriter {
         }
     }
 
-    private fun findExistingDocumentUri(context: Context, fileName: String): android.net.Uri? {
+    private fun findExistingDocumentUri(
+        context: Context,
+        fileName: String,
+        relPath: String = Environment.DIRECTORY_DOCUMENTS
+    ): android.net.Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val collection = MediaStore.Files.getContentUri("external")
         val projection = arrayOf(MediaStore.MediaColumns._ID)
-        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-        val args = arrayOf(fileName, "${Environment.DIRECTORY_DOCUMENTS}%")
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND (${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} = ?)"
+        val args = arrayOf(fileName, "$relPath/", relPath)
         context.contentResolver.query(collection, projection, selection, args, null)?.use { c ->
             if (c.moveToFirst()) {
                 val id = c.getLong(0)

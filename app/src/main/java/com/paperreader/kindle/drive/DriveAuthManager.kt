@@ -133,9 +133,16 @@ class DriveAuthManager(private val context: Context) {
                         htmlResponse = "<html><body><h2>Geçersiz yanıt.</h2></body></html>"
                         Result.failure(IllegalStateException("OAuth doğrulama kodu alınamadı."))
                     } else {
-                        htmlResponse = "<html><body style='font-family:sans-serif;text-align:center;padding:40px;'>" +
-                            "<h2>Giriş Başarılı</h2><p>PaperReader uygulamasına dönebilirsiniz.</p></body></html>"
-                        exchangeCodeForTokens(cid, clientSecret, code, verifier, redirectUri)
+                        val tokenResult = exchangeCodeForTokens(cid, clientSecret, code, verifier, redirectUri)
+                        if (tokenResult.isSuccess) {
+                            htmlResponse = "<html><body style='font-family:sans-serif;text-align:center;padding:40px;'>" +
+                                "<h2>Giriş Başarılı</h2><p>PaperReader uygulamasına dönebilirsiniz.</p></body></html>"
+                        } else {
+                            val safeErr = escapeHtml(tokenResult.exceptionOrNull()?.message ?: "Token alınamadı.")
+                            htmlResponse = "<html><body style='font-family:sans-serif;text-align:center;padding:40px;'>" +
+                                "<h2>Giriş Başarısız</h2><p>$safeErr</p></body></html>"
+                        }
+                        tokenResult
                     }
 
                     writer.write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n$htmlResponse")

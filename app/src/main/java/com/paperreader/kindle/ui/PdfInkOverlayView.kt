@@ -53,10 +53,14 @@ class PdfInkOverlayView @JvmOverloads constructor(
 
     var activeTool: ActiveTool = ActiveTool.PEN
 
-    var onStrokesChanged: ((List<PdfStroke>) -> Unit)? = null
+    var onStrokesChanged: ((bookId: Long, pageIndex: Int, strokes: List<PdfStroke>) -> Unit)? = null
 
     private var bookId: Long = 0L
-    private var pageIndex: Int = 0
+    private var pageIndex: Int = -1
+    private var isPageReadyForInk: Boolean = false
+    private var activeStrokeBookId: Long = 0L
+    private var activeStrokePageIndex: Int = -1
+    private var eraserMutated: Boolean = false
     private val strokes = mutableListOf<PdfStroke>()
     private val livePoints = mutableListOf<InkPoint>()
     private var isDrawingStroke = false
@@ -90,31 +94,54 @@ class PdfInkOverlayView @JvmOverloads constructor(
         strokeWidth = 15f * density
     }
 
+    fun boundBookId(): Long = bookId
+
+    fun boundPageIndex(): Int = pageIndex
+
+    fun isReadyForInk(): Boolean = isPageReadyForInk
+
+    fun prepareForPageLoad(targetBookId: Long, targetPageIndex: Int) {
+        bookId = targetBookId
+        pageIndex = targetPageIndex
+        isPageReadyForInk = false
+        isDrawingStroke = false
+        eraserMutated = false
+        activeStrokeBookId = 0L
+        activeStrokePageIndex = -1
+        strokes.clear()
+        livePoints.clear()
+        invalidate()
+    }
+
     fun bindPageStrokes(targetBookId: Long, targetPageIndex: Int, existingStrokes: List<PdfStroke>) {
         bookId = targetBookId
         pageIndex = targetPageIndex
+        isPageReadyForInk = true
+        isDrawingStroke = false
+        eraserMutated = false
+        activeStrokeBookId = 0L
+        activeStrokePageIndex = -1
         strokes.clear()
         strokes.addAll(existingStrokes)
         livePoints.clear()
-        isDrawingStroke = false
         invalidate()
     }
 
     fun getStrokes(): List<PdfStroke> = strokes.toList()
 
     fun undoLastStroke(): Boolean {
-        if (strokes.isEmpty()) return false
+        if (!isPageReadyForInk || pageIndex < 0 || strokes.isEmpty()) return false
         strokes.removeAt(strokes.lastIndex)
         invalidate()
-        onStrokesChanged?.invoke(strokes.toList())
+        onStrokesChanged?.invoke(bookId, pageIndex, strokes.toList())
         return true
     }
 
     fun clearPageStrokes(): Boolean {
-        if (strokes.isEmpty()) return false
+        if (!isPageReadyForInk || pageIndex < 0 || strokes.isEmpty()) return false
         strokes.clear()
         invalidate()
-        onStrokesChanged?.invoke(emptyList())
+        onStrokesChanged?.invoke(bookId, pageIndex, emptyList())
         return true
     }
 
@@ -205,7 +232,7 @@ class PdfInkOverlayView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!stylusModeEnabled) return false
+        if (!stylusModeEnabled || !isPageReadyForInk || pageIndex < 0) return false
 
         val toolType = event.getToolType(0)
         val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
@@ -228,7 +255,10 @@ class PdfInkOverlayView @JvmOverloads constructor(
                     return false
                 }
                 parent?.requestDisallowInterceptTouchEvent(true)
+                activeStrokeBookId = bookId
+                activeStrokePageIndex = pageIndex
                 isDrawingStroke = true
+                eraserMutated = false
                 liveIsEraser = (activeTool == ActiveTool.ERASER || toolType == MotionEvent.TOOL_TYPE_ERASER)
                 livePoints.clear()
                 if (liveIsEraser) {
@@ -241,7 +271,9 @@ class PdfInkOverlayView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (!isDrawingStroke) return false
+                if (!isDrawingStroke || activeStrokeBookId != bookId || activeStrokePageIndex != pageIndex) {
+                    return false
+                }
                 if (liveIsEraser) {
                     eraseNear(nx, ny)
                 } else {
@@ -259,18 +291,39 @@ class PdfInkOverlayView @JvmOverloads constructor(
 
             MotionEvent.ACTION_UP -> {
                 if (!isDrawingStroke) return false
+                val targetBookId = activeStrokeBookId
+                val targetPageIdx = activeStrokePageIndex
+                val sameTarget = isPageReadyForInk && targetBookId == bookId && targetPageIdx == pageIndex
                 isDrawingStroke = false
-                if (!liveIsEraser) {
-                    appendFilteredPoint(nx, ny)
-                    commitLiveStroke()
+                if (sameTarget) {
+                    if (!liveIsEraser) {
+                        appendFilteredPoint(nx, ny)
+                        commitLiveStroke(targetBookId, targetPageIdx)
+                    } else if (eraserMutated) {
+                        eraserMutated = false
+                        onStrokesChanged?.invoke(targetBookId, targetPageIdx, strokes.toList())
+                    }
                 }
+                eraserMutated = false
+                activeStrokeBookId = 0L
+                activeStrokePageIndex = -1
                 livePoints.clear()
                 invalidate()
                 return true
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                val targetBookId = activeStrokeBookId
+                val targetPageIdx = activeStrokePageIndex
+                val sameTarget = isPageReadyForInk && targetBookId == bookId && targetPageIdx == pageIndex
+                if (liveIsEraser && eraserMutated && sameTarget) {
+                    eraserMutated = false
+                    onStrokesChanged?.invoke(targetBookId, targetPageIdx, strokes.toList())
+                }
                 isDrawingStroke = false
+                eraserMutated = false
+                activeStrokeBookId = 0L
+                activeStrokePageIndex = -1
                 livePoints.clear()
                 invalidate()
                 return false
@@ -286,7 +339,7 @@ class PdfInkOverlayView @JvmOverloads constructor(
         }
     }
 
-    private fun commitLiveStroke() {
+    private fun commitLiveStroke(targetBookId: Long, targetPageIdx: Int) {
         if (livePoints.isEmpty()) return
         val toolStr: String
         val widthDp: Float
@@ -314,14 +367,14 @@ class PdfInkOverlayView @JvmOverloads constructor(
 
         strokes.add(
             PdfStroke(
-                bookId = bookId,
-                pageIndex = pageIndex,
+                bookId = targetBookId,
+                pageIndex = targetPageIdx,
                 tool = toolStr,
                 strokeWidth = widthDp,
                 points = finalPts
             )
         )
-        onStrokesChanged?.invoke(strokes.toList())
+        onStrokesChanged?.invoke(targetBookId, targetPageIdx, strokes.toList())
     }
 
     private fun eraseNear(nx: Float, ny: Float) {
@@ -330,8 +383,8 @@ class PdfInkOverlayView @JvmOverloads constructor(
             stroke.points.any { pt -> hypot(pt.x - nx, pt.y - ny) <= radius }
         }
         if (removed) {
+            eraserMutated = true
             invalidate()
-            onStrokesChanged?.invoke(strokes.toList())
         }
     }
 }

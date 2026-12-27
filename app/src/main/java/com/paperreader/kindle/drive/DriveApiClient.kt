@@ -382,6 +382,26 @@ object DriveApiClient {
         }
     }
 
+    fun mergeMyClippingsTxt(existing: String, incoming: String): String {
+        val seen = linkedSetOf<String>()
+        val ordered = mutableListOf<String>()
+        fun addBlocks(raw: String) {
+            for (part in raw.split("==========")) {
+                val trimmed = part.trim()
+                if (trimmed.isNotEmpty() && seen.add(trimmed)) {
+                    ordered.add(trimmed)
+                }
+            }
+        }
+        addBlocks(existing)
+        addBlocks(incoming)
+        return buildString {
+            for (block in ordered) {
+                append(block).append("\r\n==========\r\n")
+            }
+        }
+    }
+
     const val SYNC_FILE_NAME = "ekitap_okuyucu_sync_backup.json"
 
     fun findLatestSyncBackupId(accessToken: String): String? {
@@ -394,8 +414,15 @@ object DriveApiClient {
             setRequestProperty("Authorization", "Bearer $accessToken")
         }
         return try {
-            if (conn.responseCode !in 200..299) return null
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == 401 || code == 403) {
+                throw IllegalStateException("Google Drive oturum veya yetki hatası ($code). Lütfen tekrar giriş yapın.")
+            }
+            if (code !in 200..299) {
+                throw IllegalStateException("Google Drive sunucu hatası ($code): ${text.take(180)}")
+            }
             val arr = JSONObject(text).optJSONArray("files") ?: return null
             if (arr.length() > 0) arr.getJSONObject(0).getString("id") else null
         } finally {

@@ -213,7 +213,8 @@ class LibraryDatabase(context: Context) : SQLiteOpenHelper(
         chapterIndex: Int,
         pageIndex: Int,
         totalPages: Int,
-        progress: Float
+        progress: Float,
+        markFinished: Boolean = false
     ) {
         val clamped = progress.coerceIn(0f, 100f)
         val values = ContentValues().apply {
@@ -222,7 +223,7 @@ class LibraryDatabase(context: Context) : SQLiteOpenHelper(
             put("total_pages", totalPages)
             put("progress", clamped)
             put("last_read_at", System.currentTimeMillis())
-            if (clamped >= 99.5f) {
+            if (markFinished) {
                 put("is_finished", 1)
             }
         }

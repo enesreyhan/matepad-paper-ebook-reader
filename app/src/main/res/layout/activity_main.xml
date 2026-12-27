@@ -1332,7 +1332,7 @@
                                     android:layout_weight="1"
                                     android:background="@drawable/bg_kindle_pill_unselected"
                                     android:gravity="center"
-                                    android:text="My Clippings.txt Kaydet"
+                                    android:text="Cihaza Kaydet (.md / .txt)"
                                     android:textColor="@color/eink_black"
                                     android:textSize="12sp"
                                     android:textStyle="bold" />

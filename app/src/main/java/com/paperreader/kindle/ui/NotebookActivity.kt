@@ -95,7 +95,7 @@ class NotebookActivity : AppCompatActivity() {
 
         binding.btnNotebookBack.setOnClickListener { finish() }
         binding.btnExportDrive.setOnClickListener { startDriveExportFlow() }
-        binding.btnExportClippings.setOnClickListener { exportMyClippingsTxt() }
+        binding.btnExportClippings.setOnClickListener { showLocalExportDialog() }
 
         binding.chipNbAll.setOnClickListener { setFilter(NbFilter.ALL) }
         binding.chipNbHighlights.setOnClickListener { setFilter(NbFilter.HIGHLIGHTS) }
@@ -168,21 +168,53 @@ class NotebookActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun exportMyClippingsTxt() {
+    private fun showLocalExportDialog() {
         val currentBook = book ?: return
         if (highlights.isEmpty()) {
-            Toast.makeText(this, "Dışa aktarılacak vurgu veya not yok", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                LocaleHelper.t(this, "Dışa aktarılacak vurgu veya not yok", "No highlights or notes to export"),
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
+        val safeTitle = PublicStorageWriter.sanitizeExportFileName(currentBook.title)
+        val options = arrayOf(
+            LocaleHelper.t(
+                this,
+                "Obsidian Markdown (.md) — Documents/$safeTitle - Notlar.md",
+                "Obsidian Markdown (.md) — Documents/$safeTitle - Notlar.md"
+            ),
+            LocaleHelper.t(
+                this,
+                "Kindle Metin — Documents/My Clippings.txt",
+                "Kindle Text — Documents/My Clippings.txt"
+            )
+        )
+        AlertDialog.Builder(this)
+            .setTitle(LocaleHelper.t(this, "Cihaza Kaydet", "Save to Device"))
+            .setItems(options) { _, which ->
+                if (which == 0) exportBookMarkdownLocal() else exportMyClippingsTxt()
+            }
+            .setNegativeButton(LocaleHelper.t(this, "İptal", "Cancel"), null)
+            .show()
+    }
+
+    private fun exportBookMarkdownLocal() {
+        val currentBook = book ?: return
+        if (highlights.isEmpty()) return
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
-                    val text = DriveApiClient.formatMyClippingsTxt(currentBook.title, currentBook.author, highlights)
+                    val safeTitle = PublicStorageWriter.sanitizeExportFileName(currentBook.title)
+                    val fileName = "$safeTitle - Notlar.md"
+                    val md = DriveApiClient.formatHighlightsMarkdown(currentBook.title, currentBook.author, highlights)
                     val savedPath = PublicStorageWriter.writeTextToDocuments(
                         context = this@NotebookActivity,
-                        fileName = "My Clippings.txt",
-                        content = text,
-                        append = true
+                        fileName = fileName,
+                        content = md,
+                        append = false,
+                        mimeType = "text/markdown"
                     )
                     Result.success(savedPath)
                 } catch (e: Exception) {
@@ -192,7 +224,50 @@ class NotebookActivity : AppCompatActivity() {
             if (res.isSuccess) {
                 Toast.makeText(
                     this@NotebookActivity,
-                    "${res.getOrNull()} dosyasına eklendi",
+                    "${res.getOrNull()} dosyasına kaydedildi",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                Toast.makeText(
+                    this@NotebookActivity,
+                    res.exceptionOrNull()?.message ?: "Dışa aktarma hatası",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun exportMyClippingsTxt() {
+        val currentBook = book ?: return
+        if (highlights.isEmpty()) {
+            Toast.makeText(this, "Dışa aktarılacak vurgu veya not yok", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                try {
+                    val existing = PublicStorageWriter.readTextFromDocuments(
+                        context = this@NotebookActivity,
+                        fileName = "My Clippings.txt"
+                    )
+                    val incoming = DriveApiClient.formatMyClippingsTxt(currentBook.title, currentBook.author, highlights)
+                    val merged = DriveApiClient.mergeMyClippingsTxt(existing, incoming)
+                    val savedPath = PublicStorageWriter.writeTextToDocuments(
+                        context = this@NotebookActivity,
+                        fileName = "My Clippings.txt",
+                        content = merged,
+                        append = false,
+                        mimeType = "text/plain"
+                    )
+                    Result.success(savedPath)
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+            if (res.isSuccess) {
+                Toast.makeText(
+                    this@NotebookActivity,
+                    "${res.getOrNull()} dosyasına kaydedildi",
                     Toast.LENGTH_LONG
                 ).show()
             } else {

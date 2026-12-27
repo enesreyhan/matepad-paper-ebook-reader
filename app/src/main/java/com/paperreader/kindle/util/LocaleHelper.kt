@@ -176,6 +176,8 @@ object LocaleHelper {
         "Drive'dan Geri Yükle" to "Restore from Drive",
         "Notları Drive'a Aktar (.md)" to "Export Notes to Drive (.md)",
         "My Clippings.txt Kaydet" to "Save My Clippings.txt",
+        "Cihaza Kaydet" to "Save to Device",
+        "Cihaza Kaydet (.md / .txt)" to "Save to Device (.md / .txt)",
         "Depolama Yönetimi" to "Storage management",
         "EPUB Önbelleğini Temizle" to "Clear EPUB Cache",
         "Biten/Eski Kitapları Kaldır" to "Archive Finished/Old Books",

@@ -183,19 +183,41 @@ class DriveActivity : AppCompatActivity() {
         Toast.makeText(this, "\"${item.name}\" indiriliyor…", Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
+                var tmpFile: File? = null
+                var finalFile: File? = null
+                var movedToFinal = false
                 try {
                     val token = auth.getValidAccessToken()
                         ?: throw IllegalStateException("Oturum geçersiz, tekrar giriş yapın.")
                     val booksDir = File(filesDir, "books").apply { mkdirs() }
-                    var dest = File(booksDir, item.name)
+                    val canonicalDir = booksDir.canonicalPath + File.separator
+                    val safeName = DriveApiClient.sanitizeFileName(item.name, "drive_book")
+                    val candidateTmp = File(booksDir, ".tmp_${System.nanoTime()}_$safeName")
+                    if (!candidateTmp.canonicalPath.startsWith(canonicalDir)) {
+                        throw IllegalArgumentException("Geçersiz dosya adı.")
+                    }
+                    tmpFile = candidateTmp
+
+                    DriveApiClient.downloadFile(token, item.id, candidateTmp)
+
+                    var dest = File(booksDir, safeName)
                     var idx = 1
                     while (dest.exists()) {
-                        val base = item.name.substringBeforeLast('.')
-                        val ext = item.name.substringAfterLast('.', "")
+                        val base = safeName.substringBeforeLast('.')
+                        val ext = safeName.substringAfterLast('.', "")
                         dest = File(booksDir, if (ext.isEmpty()) "${base}_$idx" else "${base}_$idx.$ext")
                         idx++
                     }
-                    DriveApiClient.downloadFile(token, item.id, dest)
+                    if (!dest.canonicalPath.startsWith(canonicalDir)) {
+                        throw IllegalArgumentException("Geçersiz dosya adı.")
+                    }
+                    if (!candidateTmp.renameTo(dest)) {
+                        candidateTmp.copyTo(dest, overwrite = false)
+                        candidateTmp.delete()
+                    }
+                    movedToFinal = true
+                    finalFile = dest
+
                     val ext = dest.extension.lowercase()
                     val format = BookFormat.fromExtension(ext) ?: when {
                         item.mimeType.contains("pdf") -> BookFormat.PDF
@@ -203,8 +225,13 @@ class DriveActivity : AppCompatActivity() {
                         else -> BookFormat.TXT
                     }
                     val imported = BookImporter.importLocalFile(this@DriveActivity, dest, format, db)
-                    Result.success(imported?.title ?: item.name)
+                        ?: throw IllegalStateException("Kitap içe aktarılamadı.")
+                    Result.success(imported.title)
                 } catch (e: Exception) {
+                    tmpFile?.let { if (it.exists()) it.delete() }
+                    if (movedToFinal) {
+                        finalFile?.let { if (it.exists()) it.delete() }
+                    }
                     Result.failure(e)
                 }
             }
