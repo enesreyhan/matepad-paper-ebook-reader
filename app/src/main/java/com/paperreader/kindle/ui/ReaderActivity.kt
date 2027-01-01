@@ -175,7 +175,7 @@ class ReaderActivity : AppCompatActivity() {
         if (uri != null) {
             val imported = CustomFontManager.importFontFromUri(this, uri)
             if (imported != null) {
-                Toast.makeText(this, "\"${imported.name}\" fontu eklendi", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("\"${imported.name}\" fontu eklendi", "\"${imported.name}\" font added", "字体“${imported.name}”已添加"), Toast.LENGTH_SHORT).show()
                 updateSettings {
                     copy(
                         fontFamily = ReaderSettings.FONT_CUSTOM,
@@ -184,7 +184,7 @@ class ReaderActivity : AppCompatActivity() {
                 }
                 refreshFontFamilyList()
             } else {
-                Toast.makeText(this, "Lütfen geçerli bir .ttf veya .otf dosyası seçin", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("Lütfen geçerli bir .ttf veya .otf dosyası seçin", "Please select a valid .ttf or .otf font file", "请选择有效的 .ttf 或 .otf 字体文件"), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -193,7 +193,8 @@ class ReaderActivity : AppCompatActivity() {
         super.attachBaseContext(LocaleHelper.wrapContext(newBase))
     }
 
-    private fun tr(trText: String, enText: String): String = LocaleHelper.t(this, trText, enText)
+    private fun tr(trText: String, enText: String, zhText: String? = null): String =
+        LocaleHelper.t(this, trText, enText, zhText)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -338,20 +339,20 @@ class ReaderActivity : AppCompatActivity() {
         binding.btnInkUndo.setOnClickListener {
             val targetOverlay = resolveTargetInkOverlay()
             if (targetOverlay == null || !targetOverlay.undoLastStroke()) {
-                Toast.makeText(this, "Bu sayfada geri alınacak çizim yok", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("Bu sayfada geri alınacak çizim yok", "No drawing to undo on this page", "本页没有可撤销的手写笔迹"), Toast.LENGTH_SHORT).show()
             }
         }
         binding.btnInkClear.setOnClickListener {
             val targetOverlay = resolveTargetInkOverlay()
             if (targetOverlay == null || targetOverlay.getStrokes().isEmpty()) {
-                Toast.makeText(this, "Bu sayfada silinecek çizim yok", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("Bu sayfada silinecek çizim yok", "No drawing to erase on this page", "本页没有可擦除的手写笔迹"), Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             AlertDialog.Builder(this)
-                .setTitle("Sayfa Çizimlerini Temizle")
-                .setMessage("Bu sayfadaki tüm kalem çizimleri silinsin mi? (Metin vurguları korunur)")
-                .setPositiveButton("Temizle") { _, _ -> targetOverlay.clearPageStrokes() }
-                .setNegativeButton("İptal", null)
+                .setTitle(tr("Sayfa Çizimlerini Temizle", "Clear Page Drawings", "清除本页笔迹"))
+                .setMessage(tr("Bu sayfadaki tüm kalem çizimleri silinsin mi? (Metin vurguları korunur)", "Delete all stylus strokes on this page? (Text highlights are kept)", "确定删除本页所有手写笔迹吗？（文字标注将保留）"))
+                .setPositiveButton(tr("Temizle", "Clear", "清除")) { _, _ -> targetOverlay.clearPageStrokes() }
+                .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
                 .show()
         }
         binding.btnInkExportPdf.setOnClickListener {
@@ -375,7 +376,7 @@ class ReaderActivity : AppCompatActivity() {
             clearAnySelection()
             Toast.makeText(
                 this,
-                "Kalem modu açık: M-Pencil ile çizebilir, parmağınızla sayfa çevirip metin seçebilirsiniz.",
+                tr("Kalem modu açık: M-Pencil ile çizebilir, parmağınızla sayfa çevirip metin seçebilirsiniz.", "Stylus mode on: write with M-Pencil, turn pages and select text with your finger.", "手写笔模式已开启：用 M-Pencil 书写，用手指翻页和选择文字。"),
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -674,7 +675,7 @@ class ReaderActivity : AppCompatActivity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
                     gridFlipWindowStart = (progress / 9) * 9
-                    binding.txtGridScrubTitle.text = tr("Sayfa ${progress + 1}", "Page ${progress + 1}")
+                    binding.txtGridScrubTitle.text = tr("Sayfa ${progress + 1}", "Page ${progress + 1}", "第 ${progress + 1} 页")
                     renderGridPageFlipCards()
                 }
             }
@@ -791,11 +792,11 @@ class ReaderActivity : AppCompatActivity() {
         val currentBook = book ?: return
         if (currentBook.format != BookFormat.PDF) return
         val options = arrayOf(
-            "Cihaza Kaydet (Documents/ Klasörüne)",
-            "Google Drive Klasörüne Yükle"
+            tr("Cihaza Kaydet (Documents/ Klasörüne)", "Save to Device (Documents folder)", "保存到本机（Documents 文件夹）"),
+            tr("Google Drive Klasörüne Yükle", "Upload to Google Drive Folder", "上传到 Google Drive 文件夹")
         )
         AlertDialog.Builder(this)
-            .setTitle("İşaretli PDF'i Dışa Aktar")
+            .setTitle(tr("İşaretli PDF'i Dışa Aktar", "Export Annotated PDF", "导出批注 PDF"))
             .setItems(options) { _, which ->
                 if (which == 0) {
                     exportAnnotatedPdfToDocuments(currentBook)
@@ -803,12 +804,12 @@ class ReaderActivity : AppCompatActivity() {
                     startExportAnnotatedPdfToDrive(currentBook)
                 }
             }
-            .setNegativeButton("İptal", null)
+            .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
             .show()
     }
 
     private fun exportAnnotatedPdfToDocuments(currentBook: Book) {
-        Toast.makeText(this, "İşaretli PDF hazırlanıyor…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("İşaretli PDF hazırlanıyor…", "Preparing annotated PDF…", "正在生成批注 PDF…"), Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
@@ -824,14 +825,14 @@ class ReaderActivity : AppCompatActivity() {
                         "application/pdf"
                     )
                     tmpOut.delete()
-                    Result.success("Kaydedildi: $savedPath")
+                    Result.success(tr("Kaydedildi: $savedPath", "Saved: $savedPath", "已保存：$savedPath"))
                 } catch (e: Exception) {
                     Result.failure(e)
                 }
             }
             Toast.makeText(
                 this@ReaderActivity,
-                res.getOrNull() ?: (res.exceptionOrNull()?.message ?: "Dışa aktarma hatası"),
+                res.getOrNull() ?: (res.exceptionOrNull()?.message ?: tr("Dışa aktarma hatası", "Export failed", "导出失败")),
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -840,11 +841,11 @@ class ReaderActivity : AppCompatActivity() {
     private fun startExportAnnotatedPdfToDrive(currentBook: Book) {
         val auth = DriveAuthManager(this)
         if (!auth.isSignedIn() || !auth.hasDriveWriteScope()) {
-            Toast.makeText(this, "Önce Google Drive ekranından yazma izniyle giriş yapın", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Önce Google Drive ekranından yazma izniyle giriş yapın", "Sign in with write permission from the Google Drive screen first", "请先在 Google Drive 页面以写入权限登录"), Toast.LENGTH_LONG).show()
             startActivity(Intent(this, DriveActivity::class.java))
             return
         }
-        pickDriveFolderForPdf(auth, currentBook, listOf(DriveFolder("root", "Drive Ana Klasör")))
+        pickDriveFolderForPdf(auth, currentBook, listOf(DriveFolder("root", tr("Drive Ana Klasör", "Drive Root Folder", "Drive 根目录"))))
     }
 
     private fun pickDriveFolderForPdf(
@@ -856,23 +857,23 @@ class ReaderActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
-                    val token = auth.getValidAccessToken() ?: throw IllegalStateException("Oturum geçersiz")
+                    val token = auth.getValidAccessToken() ?: throw IllegalStateException(tr("Oturum geçersiz", "Session expired", "登录状态已失效"))
                     Result.success(DriveApiClient.listFolders(token, currentFolder.id))
                 } catch (e: Exception) {
                     Result.failure(e)
                 }
             }
             if (res.isFailure) {
-                Toast.makeText(this@ReaderActivity, res.exceptionOrNull()?.message ?: "Klasörler alınamadı", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@ReaderActivity, res.exceptionOrNull()?.message ?: tr("Klasörler alınamadı", "Could not load folders", "无法加载文件夹"), Toast.LENGTH_LONG).show()
                 return@launch
             }
             val subfolders = res.getOrNull().orEmpty()
             val items = mutableListOf<String>()
-            if (pathStack.size > 1) items.add("⬆ Üst Klasör")
+            if (pathStack.size > 1) items.add(tr("⬆ Üst Klasör", "⬆ Up One Folder", "⬆ 上一级文件夹"))
             subfolders.forEach { items.add("📁 ${it.name}") }
 
             AlertDialog.Builder(this@ReaderActivity)
-                .setTitle("PDF Yükleme Klasörü: ${currentFolder.name}")
+                .setTitle(tr("PDF Yükleme Klasörü: ${currentFolder.name}", "PDF Upload Folder: ${currentFolder.name}", "PDF 上传文件夹：${currentFolder.name}"))
                 .setItems(items.toTypedArray()) { _, which ->
                     val hasUp = pathStack.size > 1
                     if (hasUp && which == 0) {
@@ -882,12 +883,12 @@ class ReaderActivity : AppCompatActivity() {
                         pickDriveFolderForPdf(auth, currentBook, pathStack + subfolders[idx])
                     }
                 }
-                .setPositiveButton("Bu Klasöre Yükle") { _, _ ->
-                    Toast.makeText(this@ReaderActivity, "İşaretli PDF Drive'a yükleniyor…", Toast.LENGTH_SHORT).show()
+                .setPositiveButton(tr("Bu Klasöre Yükle", "Upload to This Folder", "上传到此文件夹")) { _, _ ->
+                    Toast.makeText(this@ReaderActivity, tr("İşaretli PDF Drive'a yükleniyor…", "Uploading annotated PDF to Drive…", "正在将批注 PDF 上传到 Drive…"), Toast.LENGTH_SHORT).show()
                     lifecycleScope.launch {
                         val upRes = withContext(Dispatchers.IO) {
                             try {
-                                val token = auth.getValidAccessToken() ?: throw IllegalStateException("Oturum geçersiz")
+                                val token = auth.getValidAccessToken() ?: throw IllegalStateException(tr("Oturum geçersiz", "Session expired", "登录状态已失效"))
                                 val safeName = currentBook.title.replace(Regex("[^a-zA-Z0-9ğüşöçıİĞÜŞÖÇ _-]"), "").trim()
                                     .ifEmpty { "Kitap" }
                                 val outName = "${safeName}_Notlu.pdf"
@@ -895,19 +896,19 @@ class ReaderActivity : AppCompatActivity() {
                                 PdfAnnotationExporter.exportAnnotatedPdf(File(currentBook.filePath), currentBook.id, db, tmpOut)
                                 DriveApiClient.uploadBinaryFile(token, currentFolder.id, outName, "application/pdf", tmpOut)
                                 tmpOut.delete()
-                                Result.success("\"$outName\" Drive klasörüne yüklendi!")
+                                Result.success(tr("\"$outName\" Drive klasörüne yüklendi!", "\"$outName\" uploaded to Drive folder!", "“$outName”已上传到 Drive 文件夹！"))
                             } catch (e: Exception) {
                                 Result.failure(e)
                             }
                         }
                         Toast.makeText(
                             this@ReaderActivity,
-                            upRes.getOrNull() ?: (upRes.exceptionOrNull()?.message ?: "Yükleme hatası"),
+                            upRes.getOrNull() ?: (upRes.exceptionOrNull()?.message ?: tr("Yükleme hatası", "Upload failed", "上传失败")),
                             Toast.LENGTH_LONG
                         ).show()
                     }
                 }
-                .setNegativeButton("İptal", null)
+                .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
                 .show()
         }
     }
@@ -958,7 +959,7 @@ class ReaderActivity : AppCompatActivity() {
         overlay.onNoTextLayerDetected = {
             Toast.makeText(
                 this,
-                "Bu PDF sayfasında seçilebilir metin katmanı yok (taranmış görsel PDF).",
+                tr("Bu PDF sayfasında seçilebilir metin katmanı yok (taranmış görsel PDF).", "This PDF page has no selectable text layer (scanned image PDF).", "此 PDF 页面没有可选择的文字层（扫描图片版 PDF）。"),
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -1156,9 +1157,7 @@ class ReaderActivity : AppCompatActivity() {
     private fun updatePageFlipReturnBadge() {
         val origin = pageFlipOrigin ?: return
         if (origin.first != currentChapterIndex || origin.second != currentPageIndex) {
-            binding.btnPageFlipReturn.text = tr(
-                "↩ Sayfa ${origin.second + 1}'e Dön",
-                "↩ Return to Page ${origin.second + 1}"
+            binding.btnPageFlipReturn.text = tr("↩ Sayfa ${origin.second + 1}'e Dön", "↩ Return to Page ${origin.second + 1}", "↩ 返回第 ${origin.second + 1} 页"
             )
             binding.btnPageFlipReturn.visibility = View.VISIBLE
         } else {
@@ -1504,7 +1503,7 @@ class ReaderActivity : AppCompatActivity() {
                 }
             }
             if (loaded == null) {
-                Toast.makeText(this@ReaderActivity, "Kitap açılamadı", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@ReaderActivity, tr("Kitap açılamadı", "Could not open book", "无法打开图书"), Toast.LENGTH_SHORT).show()
                 finish()
                 return@launch
             }
@@ -1537,7 +1536,7 @@ class ReaderActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val file = File(loaded.filePath)
             if (!file.exists()) {
-                Toast.makeText(this@ReaderActivity, "EPUB dosyası bulunamadı", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@ReaderActivity, tr("EPUB dosyası bulunamadı", "EPUB file not found", "未找到 EPUB 文件"), Toast.LENGTH_SHORT).show()
                 finish()
                 return@launch
             }
@@ -1561,7 +1560,7 @@ class ReaderActivity : AppCompatActivity() {
                 extracted
             }
             if (!ok || chapters.isEmpty()) {
-                Toast.makeText(this@ReaderActivity, "EPUB içeriği okunamadı", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@ReaderActivity, tr("EPUB içeriği okunamadı", "Could not read EPUB content", "无法读取 EPUB 内容"), Toast.LENGTH_SHORT).show()
                 finish()
                 return@launch
             }
@@ -1578,7 +1577,7 @@ class ReaderActivity : AppCompatActivity() {
 
         val chapterFile = File(dir, chapter.href)
         if (!chapterFile.exists()) {
-            Toast.makeText(this, "Bölüm yüklenemedi", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Bölüm yüklenemedi", "Could not load chapter", "章节加载失败"), Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1629,7 +1628,7 @@ class ReaderActivity : AppCompatActivity() {
 
         val file = File(loaded.filePath)
         if (!file.exists()) {
-            Toast.makeText(this, "PDF dosyası bulunamadı", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("PDF dosyası bulunamadı", "PDF file not found", "未找到 PDF 文件"), Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -1638,7 +1637,7 @@ class ReaderActivity : AppCompatActivity() {
             pdfRenderer = PdfRenderer(pdfPfd!!)
             pdfPageCount = pdfRenderer!!.pageCount
             if (pdfPageCount <= 0) {
-                Toast.makeText(this, "Boş PDF", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("Boş PDF", "Empty PDF", "PDF 为空"), Toast.LENGTH_SHORT).show()
                 finish()
                 return
             }
@@ -1670,7 +1669,7 @@ class ReaderActivity : AppCompatActivity() {
                 }
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "PDF açılamadı: ${e.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("PDF açılamadı: ${e.message}", "Could not open PDF: ${e.message}", "无法打开 PDF：${e.message}"), Toast.LENGTH_SHORT).show()
             finish()
         }
     }
@@ -1822,7 +1821,7 @@ class ReaderActivity : AppCompatActivity() {
             if (currentPageIndex < pdfPageCount - 1) {
                 goToPdfPage(currentPageIndex + 1)
             } else {
-                Toast.makeText(this, "Kitabın sonu", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("Kitabın sonu", "End of book", "已到本书末尾"), Toast.LENGTH_SHORT).show()
             }
             return
         }
@@ -1835,7 +1834,7 @@ class ReaderActivity : AppCompatActivity() {
             pendingGoToLastPage = false
             loadEpubChapter(currentChapterIndex + 1)
         } else {
-            Toast.makeText(this, "Kitabın sonu", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Kitabın sonu", "End of book", "已到本书末尾"), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1873,10 +1872,10 @@ class ReaderActivity : AppCompatActivity() {
         if (currentBook.format == BookFormat.PDF) {
             val total = pdfPageCount.coerceAtLeast(1)
             val pct = (((currentPageIndex + 1).toFloat() / total) * 100f).toInt().coerceIn(0, 100)
-            val pctStr = if (LocaleHelper.isEnglish(this)) "$pct%" else "%$pct"
+            val pctStr = if (LocaleHelper.isTurkish(this)) "%$pct" else "$pct%"
             val minsLeft = ((total - currentPageIndex - 1).coerceAtLeast(0) * 1.4f).roundToInt()
-            val pageStr = tr("Sayfa ${currentPageIndex + 1} / $total", "Page ${currentPageIndex + 1} of $total")
-            val timeStr = tr("$minsLeft dk kaldı", "$minsLeft mins left in book")
+            val pageStr = tr("Sayfa ${currentPageIndex + 1} / $total", "Page ${currentPageIndex + 1} of $total", "第 ${currentPageIndex + 1} / $total 页")
+            val timeStr = tr("$minsLeft dk kaldı", "$minsLeft mins left in book", "剩余约 $minsLeft 分钟")
 
             binding.hudChapterTitle.text = currentBook.title
             binding.hudPageInfo.text = "$pageStr | $timeStr | $pctStr"
@@ -1894,7 +1893,7 @@ class ReaderActivity : AppCompatActivity() {
             val chapFraction = (currentPageIndex + 1).toFloat() / currentChapterPageCount.coerceAtLeast(1)
             val overallPct = (((currentChapterIndex + chapFraction) / totalChap) * 100f)
                 .toInt().coerceIn(0, 100)
-            val pctStr = if (LocaleHelper.isEnglish(this)) "$overallPct%" else "%$overallPct"
+            val pctStr = if (LocaleHelper.isTurkish(this)) "%$overallPct" else "$overallPct%"
 
             val remainingPagesInChap = (currentChapterPageCount - currentPageIndex - 1).coerceAtLeast(0)
             val minsPerPage = ((chapterWordCount.toFloat() / currentChapterPageCount.coerceAtLeast(1)) / 210f)
@@ -1904,18 +1903,16 @@ class ReaderActivity : AppCompatActivity() {
             val bookMinsLeft = (chapMinsLeft + remainingChaps * (chapterWordCount.coerceAtLeast(400) / 210f)).roundToInt()
 
             binding.hudChapterTitle.text = chapterTitle
-            binding.hudPageInfo.text = tr(
-                "Sayfa ${currentPageIndex + 1} / $currentChapterPageCount | Kitapta $bookMinsLeft dk kaldı | $pctStr",
-                "Page ${currentPageIndex + 1} of $currentChapterPageCount | $bookMinsLeft mins left in book | $pctStr"
+            binding.hudPageInfo.text = tr("Sayfa ${currentPageIndex + 1} / $currentChapterPageCount | Kitapta $bookMinsLeft dk kaldı | $pctStr", "Page ${currentPageIndex + 1} of $currentChapterPageCount | $bookMinsLeft mins left in book | $pctStr", "第 ${currentPageIndex + 1} / $currentChapterPageCount 页 | 全书剩余约 $bookMinsLeft 分钟 | $pctStr"
             )
             binding.pageSeekBar.max = (currentChapterPageCount - 1).coerceAtLeast(0)
             binding.pageSeekBar.progress = currentPageIndex
 
             binding.footerLeftText.text = when (fMode) {
-                1 -> tr("Bölümde kalan: $chapMinsLeft dk", "$chapMinsLeft mins left in chapter")
-                2 -> tr("Kitapta kalan: $bookMinsLeft dk", "$bookMinsLeft mins left in book")
+                1 -> tr("Bölümde kalan: $chapMinsLeft dk", "$chapMinsLeft mins left in chapter", "本章剩余约 $chapMinsLeft 分钟")
+                2 -> tr("Kitapta kalan: $bookMinsLeft dk", "$bookMinsLeft mins left in book", "全书剩余约 $bookMinsLeft 分钟")
                 3 -> ""
-                else -> tr("Sayfa ${currentPageIndex + 1} / $currentChapterPageCount", "Page ${currentPageIndex + 1} of $currentChapterPageCount")
+                else -> tr("Sayfa ${currentPageIndex + 1} / $currentChapterPageCount", "Page ${currentPageIndex + 1} of $currentChapterPageCount", "第 ${currentPageIndex + 1} / $currentChapterPageCount 页")
             }
             binding.footerRightText.text = if (fMode == 3) "" else pctStr
         }
@@ -1958,7 +1955,7 @@ class ReaderActivity : AppCompatActivity() {
                 bookId = currentBook.id,
                 chapterIndex = 0,
                 pageIndex = targetPage,
-                chapterTitle = "Sayfa ${targetPage + 1}",
+                chapterTitle = tr("Sayfa ${targetPage + 1}", "Page ${targetPage + 1}", "第 ${targetPage + 1} 页"),
                 selectedText = text,
                 note = note.trim(),
                 style = style,
@@ -1986,9 +1983,9 @@ class ReaderActivity : AppCompatActivity() {
         Toast.makeText(
             this,
             when {
-                note.isNotBlank() -> "Notla kaydedildi"
-                style == Highlight.STYLE_UNDERLINE -> "Altı çizildi"
-                else -> "Vurgulandı"
+                note.isNotBlank() -> tr("Notla kaydedildi", "Saved with note", "已保存笔记")
+                style == Highlight.STYLE_UNDERLINE -> tr("Altı çizildi", "Underlined", "已添加下划线")
+                else -> tr("Vurgulandı", "Highlighted", "已高亮")
             },
             Toast.LENGTH_SHORT
         ).show()
@@ -2001,22 +1998,22 @@ class ReaderActivity : AppCompatActivity() {
         val savedPdfPageSnapshot = selectedPdfPageIndex
 
         val input = EditText(this).apply {
-            hint = "Bu alıntıyla ilgili notunuz…"
+            hint = tr("Bu alıntıyla ilgili notunuz…", "Your note on this passage…", "输入对这段摘录的笔记…")
             minLines = 3
             setPadding(36, 24, 36, 24)
         }
         AlertDialog.Builder(this)
-            .setTitle("Not Ekle")
-            .setMessage("\"${cleanQuote.take(140)}${if (cleanQuote.length > 140) "…" else ""}\"")
+            .setTitle(tr("Not Ekle", "Add Note", "添加笔记"))
+            .setMessage(tr("\"${cleanQuote.take(140)}${if (cleanQuote.length > 140) "…" else ""}\"", "\"${cleanQuote.take(140)}${if (cleanQuote.length > 140) "…" else ""}\"", "“${cleanQuote.take(140)}${if (cleanQuote.length > 140) "…" else ""}”"))
             .setView(input)
-            .setPositiveButton("Kaydet") { _, _ ->
+            .setPositiveButton(tr("Kaydet", "Save", "保存")) { _, _ ->
                 if (book?.format == BookFormat.PDF) {
                     selectedPdfPageIndex = savedPdfPageSnapshot
                     lastValidPdfLineRects = savedRectsSnapshot
                 }
                 saveSelectionAsHighlight(Highlight.STYLE_SHADE, input.text.toString(), cleanQuote)
             }
-            .setNegativeButton("İptal", null)
+            .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
             .show()
     }
 
@@ -2024,7 +2021,7 @@ class ReaderActivity : AppCompatActivity() {
         val query = rawText.trim()
         if (query.isEmpty()) return
         val currentBook = book
-        Toast.makeText(this, "Sözlük ve çeviri aranıyor…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("Sözlük ve çeviri aranıyor…", "Looking up dictionary and translation…", "正在查询词典和翻译…"), Toast.LENGTH_SHORT).show()
 
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
@@ -2042,9 +2039,9 @@ class ReaderActivity : AppCompatActivity() {
                 }
             }
             AlertDialog.Builder(this@ReaderActivity)
-                .setTitle("Sözlük & Çeviri: \"${query.take(36)}\"")
+                .setTitle(tr("Sözlük & Çeviri: \"${query.take(36)}\"", "Dictionary & Translation: \"${query.take(36)}\"", "词典与翻译：“${query.take(36)}”"))
                 .setMessage(msg)
-                .setPositiveButton("+ Kavramlara Ekle") { _, _ ->
+                .setPositiveButton(tr("+ Kavramlara Ekle", "+ Add to Concepts", "+ 添加到生词本")) { _, _ ->
                     db.addVocabulary(
                         VocabularyEntry(
                             word = query.take(60),
@@ -2055,9 +2052,9 @@ class ReaderActivity : AppCompatActivity() {
                         )
                     )
                     clearAnySelection()
-                    Toast.makeText(this@ReaderActivity, "Kavramlara eklendi", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@ReaderActivity, tr("Kavramlara eklendi", "Added to Concepts", "已添加到生词本"), Toast.LENGTH_SHORT).show()
                 }
-                .setNegativeButton("Kapat") { _, _ -> clearAnySelection() }
+                .setNegativeButton(tr("Kapat", "Close", "关闭")) { _, _ -> clearAnySelection() }
                 .show()
         }
     }
@@ -2097,7 +2094,7 @@ class ReaderActivity : AppCompatActivity() {
                                 idx = lowerPlain.indexOf(lowerT, idx + term.length)
                             }
                             if (pageHits > 0) {
-                                results.add(p to "Sayfa ${p + 1} ($pageHits kez): …$firstSnippet…")
+                                results.add(p to tr("Sayfa ${p + 1} ($pageHits kez): …$firstSnippet…", "Page ${p + 1} ($pageHits hits): …$firstSnippet…", "第 ${p + 1} 页（$pageHits 次）：…$firstSnippet…"))
                             }
                         }
                     }
@@ -2137,7 +2134,7 @@ class ReaderActivity : AppCompatActivity() {
                                 idx = lowerPlain.indexOf(lowerT, idx + term.length)
                             }
                             if (chapHits > 0) {
-                                results.add(chap.index to "${chap.title} ($chapHits kez): …$firstSnippet…")
+                                results.add(chap.index to tr("${chap.title} ($chapHits kez): …$firstSnippet…", "${chap.title} ($chapHits hits): …$firstSnippet…", "${chap.title}（$chapHits 次）：…$firstSnippet…"))
                             }
                         }
                     }
@@ -2148,10 +2145,10 @@ class ReaderActivity : AppCompatActivity() {
             val total = report.first
             val items = report.second
             if (items.isEmpty()) {
-                Toast.makeText(this@ReaderActivity, "X-Ray: \"$term\" bulunamadı", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@ReaderActivity, tr("X-Ray: \"$term\" bulunamadı", "X-Ray: \"$term\" not found", "X-Ray：未找到“$term”"), Toast.LENGTH_SHORT).show()
             } else {
                 AlertDialog.Builder(this@ReaderActivity)
-                    .setTitle("X-Ray: \"$term\" ($total geçiş)")
+                    .setTitle(tr("X-Ray: \"$term\" ($total geçiş)", "X-Ray: \"$term\" ($total occurrences)", "X-Ray：“$term”（共 $total 处）"))
                     .setItems(items.map { it.second }.toTypedArray()) { _, which ->
                         if (currentBook.format == BookFormat.PDF) {
                             goToPdfPage(items[which].first)
@@ -2161,7 +2158,7 @@ class ReaderActivity : AppCompatActivity() {
                             loadEpubChapter(items[which].first)
                         }
                     }
-                    .setNegativeButton("Kapat", null)
+                    .setNegativeButton(tr("Kapat", "Close", "关闭"), null)
                     .show()
             }
         }
@@ -2177,7 +2174,7 @@ class ReaderActivity : AppCompatActivity() {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, shareText)
         }
-        startActivity(Intent.createChooser(intent, "Alıntıyı Paylaş"))
+        startActivity(Intent.createChooser(intent, tr("Alıntıyı Paylaş", "Share Highlight", "分享标注")))
     }
 
     private fun showAboutBookDialog() {
@@ -2192,7 +2189,7 @@ class ReaderActivity : AppCompatActivity() {
             append(tr("Yazar: ", "Author: ")).append(currentBook.author).append("\n")
             append("Format: ").append(currentBook.format.label).append(" ($sizeMb)\n")
             append(tr("İlerleme: %", "Progress: ")).append(currentBook.progress.toInt())
-                .append(if (LocaleHelper.isEnglish(this@ReaderActivity)) "%\n" else "\n")
+                .append(if (!LocaleHelper.isTurkish(this@ReaderActivity)) "%\n" else "\n")
             if (currentBook.format == BookFormat.PDF) {
                 append(tr("Toplam Sayfa: ", "Total Pages: ")).append(pdfPageCount).append("\n")
             } else {
@@ -2223,9 +2220,9 @@ class ReaderActivity : AppCompatActivity() {
                     "sayfa_${System.currentTimeMillis()}.png"
                 )
                 bmp.recycle()
-                Toast.makeText(this, "Ekran görüntüsü kaydedildi: $savedPath", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, tr("Ekran görüntüsü kaydedildi: $savedPath", "Screenshot saved: $savedPath", "截图已保存：$savedPath"), Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
-                Toast.makeText(this, "Görüntü kaydedilemedi: ${e.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("Görüntü kaydedilemedi: ${e.message}", "Could not save image: ${e.message}", "图片保存失败：${e.message}"), Toast.LENGTH_SHORT).show()
             }
         }, 100)
     }
@@ -2236,34 +2233,34 @@ class ReaderActivity : AppCompatActivity() {
         val msg = buildString {
             append("\"").append(hl.selectedText).append("\"")
             if (hl.note.isNotBlank()) {
-                append("\n\nNot: ").append(hl.note)
+                append(tr("\n\nNot: ", "\n\nNote: ", "\n\n笔记：")).append(hl.note)
             }
         }
         AlertDialog.Builder(this)
-            .setTitle(hl.chapterTitle.ifBlank { "İşaret" })
+            .setTitle(hl.chapterTitle.ifBlank { tr("İşaret", "Highlight", "标注") })
             .setMessage(msg)
-            .setPositiveButton("Notu Düzenle") { _, _ ->
+            .setPositiveButton(tr("Notu Düzenle", "Edit Note", "编辑笔记")) { _, _ ->
                 val input = EditText(this).apply {
                     setText(hl.note)
-                    hint = "Notunuz…"
+                    hint = tr("Notunuz…", "Your note…", "输入笔记…")
                     setPadding(36, 24, 36, 24)
                 }
                 AlertDialog.Builder(this)
-                    .setTitle("Notu Düzenle")
+                    .setTitle(tr("Notu Düzenle", "Edit Note", "编辑笔记"))
                     .setView(input)
-                    .setPositiveButton("Kaydet") { _, _ ->
+                    .setPositiveButton(tr("Kaydet", "Save", "保存")) { _, _ ->
                         db.updateHighlight(hl.id, input.text.toString().trim(), hl.style)
                         if (currentBook.format == BookFormat.PDF) {
                             refreshPdfPageHighlights(hl.pageIndex)
                         } else {
                             applyChapterHighlightsToWebView()
                         }
-                        Toast.makeText(this, "Not güncellendi", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, tr("Not güncellendi", "Note updated", "笔记已更新"), Toast.LENGTH_SHORT).show()
                     }
-                    .setNegativeButton("İptal", null)
+                    .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
                     .show()
             }
-            .setNeutralButton("Sil") { _, _ ->
+            .setNeutralButton(tr("Sil", "Delete", "删除")) { _, _ ->
                 db.deleteHighlight(hl.id)
                 if (currentBook.format == BookFormat.PDF) {
                     refreshPdfPageHighlights(hl.pageIndex)
@@ -2271,7 +2268,7 @@ class ReaderActivity : AppCompatActivity() {
                     applyChapterHighlightsToWebView()
                 }
             }
-            .setNegativeButton("Kapat", null)
+            .setNegativeButton(tr("Kapat", "Close", "关闭"), null)
             .show()
     }
 
@@ -2354,7 +2351,7 @@ class ReaderActivity : AppCompatActivity() {
                             if (idx >= 0) {
                                 val start = (idx - 25).coerceAtLeast(0)
                                 val end = (idx + query.length + 45).coerceAtMost(plain.length)
-                                results.add(p to "Sayfa ${p + 1}: …${plain.substring(start, end).trim()}…")
+                                results.add(p to tr("Sayfa ${p + 1}: …${plain.substring(start, end).trim()}…", "Page ${p + 1}: …${plain.substring(start, end).trim()}…", "第 ${p + 1} 页：…${plain.substring(start, end).trim()}…"))
                             }
                             if (results.size >= 30) break
                         }
@@ -2389,7 +2386,7 @@ class ReaderActivity : AppCompatActivity() {
                 results
             }
             if (matches.isEmpty()) {
-                Toast.makeText(this@ReaderActivity, "\"$query\" bulunamadı", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@ReaderActivity, tr("\"$query\" bulunamadı", "\"$query\" not found", "未找到“$query”"), Toast.LENGTH_SHORT).show()
             } else {
                 val labels = matches.map { it.second }.toTypedArray()
                 AlertDialog.Builder(this@ReaderActivity)
@@ -2419,7 +2416,7 @@ class ReaderActivity : AppCompatActivity() {
             val label = if (currentBook.format == BookFormat.PDF) {
                 "${tr("Sayfa", "Page")} ${currentPageIndex + 1}"
             } else {
-                val chap = chapters.getOrNull(currentChapterIndex)?.title ?: "Bölüm ${currentChapterIndex + 1}"
+                val chap = chapters.getOrNull(currentChapterIndex)?.title ?: tr("Bölüm ${currentChapterIndex + 1}", "Chapter ${currentChapterIndex + 1}", "第 ${currentChapterIndex + 1} 章")
                 "$chap · ${tr("Sayfa", "Page")} ${currentPageIndex + 1}"
             }
             db.addBookmark(
@@ -2492,7 +2489,7 @@ class ReaderActivity : AppCompatActivity() {
                 val name = input.text.toString().trim()
                 if (name.isNotEmpty()) {
                     ReaderSettings.savePreset(this, name, settings)
-                    Toast.makeText(this, "\"$name\" kaydedildi", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, tr("\"$name\" kaydedildi", "\"$name\" saved", "“$name”已保存"), Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton(tr("İptal", "Cancel"), null)
@@ -2916,7 +2913,7 @@ class ReaderActivity : AppCompatActivity() {
 
             fun bind(pageIdx: Int) {
                 boundPageIndex = pageIdx
-                pageLabel.text = tr("Sayfa ${pageIdx + 1} / $pdfPageCount", "Page ${pageIdx + 1} / $pdfPageCount")
+                pageLabel.text = tr("Sayfa ${pageIdx + 1} / $pdfPageCount", "Page ${pageIdx + 1} / $pdfPageCount", "第 ${pageIdx + 1} / $pdfPageCount 页")
                 val bmp = getOrRenderCachedBitmap(pageIdx)
                 if (bmp != null) {
                     pageImage.setImageBitmap(bmp)

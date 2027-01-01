@@ -169,7 +169,7 @@ object KindleQuickShadeHelper {
         }
         overlayRoot.findViewById<TextView>(R.id.qsDeviceName).text = deviceTitle
 
-        val locale = if (LocaleHelper.isEnglish(activity)) Locale.ENGLISH else Locale("tr", "TR")
+        val locale = LocaleHelper.getLocale(activity)
         val fmt = SimpleDateFormat("HH:mm • MMM d, yyyy", locale)
         overlayRoot.findViewById<TextView>(R.id.qsDateTime).text = fmt.format(Date())
         overlayRoot.findViewById<TextView>(R.id.qsBatteryText).text = "${readBatteryPct(activity)}% ▭"

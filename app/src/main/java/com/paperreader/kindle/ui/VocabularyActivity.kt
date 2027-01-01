@@ -41,6 +41,9 @@ class VocabularyActivity : AppCompatActivity() {
         super.attachBaseContext(LocaleHelper.wrapContext(newBase))
     }
 
+    private fun tr(trText: String, enText: String, zhText: String? = null): String =
+        LocaleHelper.t(this, trText, enText, zhText)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityVocabularyBinding.inflate(layoutInflater)
@@ -103,33 +106,33 @@ class VocabularyActivity : AppCompatActivity() {
 
     private fun startDriveExportFlow() {
         if (allEntries.isEmpty()) {
-            Toast.makeText(this, "Aktarılacak kavram yok", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Aktarılacak kavram yok", "No concepts to export", "没有可导出的生词"), Toast.LENGTH_SHORT).show()
             return
         }
         if (!auth.isSignedIn() || !auth.hasDriveWriteScope()) {
             AlertDialog.Builder(this)
-                .setTitle("Google Drive İzni Gerekli")
-                .setMessage("Kavramları Google Drive klasörüne yüklemek için Drive hesabınıza yazma izniyle giriş yapmalısınız.")
-                .setPositiveButton("Drive'a Git") { _, _ ->
+                .setTitle(tr("Google Drive İzni Gerekli", "Google Drive Permission Required", "需要 Google Drive 权限"))
+                .setMessage(tr("Kavramları Google Drive klasörüne yüklemek için Drive hesabınıza yazma izniyle giriş yapmalısınız.", "You must sign in with write permission to upload concepts to a Drive folder.", "上传到 Drive 文件夹需要以写入权限登录 Drive 账号。"))
+                .setPositiveButton(tr("Drive'a Git", "Open Drive", "前往 Drive")) { _, _ ->
                     if (!auth.hasDriveWriteScope()) auth.signOut()
                     startActivity(Intent(this, DriveActivity::class.java))
                 }
-                .setNegativeButton("İptal", null)
+                .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
                 .show()
             return
         }
-        openDriveFolderPicker(listOf(DriveFolder("root", "Drive Ana Klasör")))
+        openDriveFolderPicker(listOf(DriveFolder("root", tr("Drive Ana Klasör", "Drive Root Folder", "Drive 根目录"))))
     }
 
     private fun openDriveFolderPicker(pathStack: List<DriveFolder>) {
         val currentFolder = pathStack.last()
-        Toast.makeText(this, "${currentFolder.name} yükleniyor…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("${currentFolder.name} yükleniyor…", "Uploading to ${currentFolder.name}…", "正在上传到 ${currentFolder.name}…"), Toast.LENGTH_SHORT).show()
 
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
                     val token = auth.getValidAccessToken()
-                        ?: throw IllegalStateException("Oturum geçersiz, tekrar giriş yapın.")
+                        ?: throw IllegalStateException(tr("Oturum geçersiz, tekrar giriş yapın.", "Session expired. Please sign in again.", "登录状态已失效，请重新登录。"))
                     Result.success(DriveApiClient.listFolders(token, currentFolder.id))
                 } catch (e: Exception) {
                     Result.failure(e)
@@ -138,7 +141,7 @@ class VocabularyActivity : AppCompatActivity() {
             if (res.isFailure) {
                 Toast.makeText(
                     this@VocabularyActivity,
-                    res.exceptionOrNull()?.message ?: "Klasörler alınamadı",
+                    res.exceptionOrNull()?.message ?: tr("Klasörler alınamadı", "Could not load folders", "无法加载文件夹"),
                     Toast.LENGTH_LONG
                 ).show()
                 return@launch
@@ -146,12 +149,12 @@ class VocabularyActivity : AppCompatActivity() {
 
             val subfolders = res.getOrNull().orEmpty()
             val items = mutableListOf<String>()
-            if (pathStack.size > 1) items.add("⬆ Üst Klasör")
+            if (pathStack.size > 1) items.add(tr("⬆ Üst Klasör", "⬆ Up One Folder", "⬆ 上一级文件夹"))
             subfolders.forEach { items.add("📁 ${it.name}") }
 
             val titlePath = pathStack.joinToString(" > ") { it.name }
             AlertDialog.Builder(this@VocabularyActivity)
-                .setTitle("Klasör Seç: $titlePath")
+                .setTitle(tr("Klasör Seç: $titlePath", "Choose Folder: $titlePath", "选择文件夹：$titlePath"))
                 .setItems(items.toTypedArray()) { _, which ->
                     val hasUp = pathStack.size > 1
                     if (hasUp && which == 0) {
@@ -161,13 +164,13 @@ class VocabularyActivity : AppCompatActivity() {
                         openDriveFolderPicker(pathStack + subfolders[folderIdx])
                     }
                 }
-                .setPositiveButton("Bu Klasöre Yükle") { _, _ ->
+                .setPositiveButton(tr("Bu Klasöre Yükle", "Upload to This Folder", "上传到此文件夹")) { _, _ ->
                     uploadConceptsToFolder(currentFolder)
                 }
-                .setNeutralButton("+ Yeni Klasör") { _, _ ->
+                .setNeutralButton(tr("+ Yeni Klasör", "+ New Folder", "+ 新建文件夹")) { _, _ ->
                     showCreateFolderDialog(pathStack)
                 }
-                .setNegativeButton("İptal", null)
+                .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
                 .show()
         }
     }
@@ -175,20 +178,20 @@ class VocabularyActivity : AppCompatActivity() {
     private fun showCreateFolderDialog(pathStack: List<DriveFolder>) {
         val parent = pathStack.last()
         val input = EditText(this).apply {
-            hint = "Klasör adı (ör. Kavramlarım)"
+            hint = tr("Klasör adı (ör. Kavramlarım)", "Folder name (e.g. My Concepts)", "文件夹名称（例如：我的生词）")
             setPadding(36, 24, 36, 24)
         }
         AlertDialog.Builder(this)
-            .setTitle("Yeni Drive Klasörü")
+            .setTitle(tr("Yeni Drive Klasörü", "New Drive Folder", "新建 Drive 文件夹"))
             .setView(input)
-            .setPositiveButton("Oluştur") { _, _ ->
+            .setPositiveButton(tr("Oluştur", "Create", "创建")) { _, _ ->
                 val name = input.text.toString().trim()
                 if (name.isEmpty()) return@setPositiveButton
                 lifecycleScope.launch {
                     val res = withContext(Dispatchers.IO) {
                         try {
                             val token = auth.getValidAccessToken()
-                                ?: throw IllegalStateException("Oturum geçersiz")
+                                ?: throw IllegalStateException(tr("Oturum geçersiz", "Session expired", "登录状态已失效"))
                             Result.success(DriveApiClient.createFolder(token, name, parent.id))
                         } catch (e: Exception) {
                             Result.failure(e)
@@ -199,13 +202,13 @@ class VocabularyActivity : AppCompatActivity() {
                     } else {
                         Toast.makeText(
                             this@VocabularyActivity,
-                            res.exceptionOrNull()?.message ?: "Klasör oluşturulamadı",
+                            res.exceptionOrNull()?.message ?: tr("Klasör oluşturulamadı", "Could not create folder", "文件夹创建失败"),
                             Toast.LENGTH_LONG
                         ).show()
                     }
                 }
             }
-            .setNegativeButton("İptal") { _, _ -> openDriveFolderPicker(pathStack) }
+            .setNegativeButton(tr("İptal", "Cancel", "取消")) { _, _ -> openDriveFolderPicker(pathStack) }
             .show()
     }
 
@@ -215,23 +218,23 @@ class VocabularyActivity : AppCompatActivity() {
             1 -> allEntries.filter { it.mastered }.ifEmpty { allEntries }
             else -> allEntries
         }
-        Toast.makeText(this, "\"${folder.name}\" klasörüne yükleniyor…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("\"${folder.name}\" klasörüne yükleniyor…", "Uploading to folder \"${folder.name}\"…", "正在上传到文件夹“${folder.name}”…"), Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
                     val token = auth.getValidAccessToken()
-                        ?: throw IllegalStateException("Oturum geçersiz")
+                        ?: throw IllegalStateException(tr("Oturum geçersiz", "Session expired", "登录状态已失效"))
                     val md = DriveApiClient.formatVocabularyMarkdown(targetList)
                     val fileName = "Kavramlar.md"
                     DriveApiClient.uploadMarkdownFile(token, folder.id, fileName, md)
-                    Result.success("${targetList.size} kavram \"$fileName\" olarak Drive'a yüklendi!")
+                    Result.success(tr("${targetList.size} kavram \"$fileName\" olarak Drive'a yüklendi!", "${targetList.size} concepts uploaded to Drive as \"$fileName\"!", "${targetList.size} 个生词已作为“$fileName”上传到 Drive！"))
                 } catch (e: Exception) {
                     Result.failure(e)
                 }
             }
             Toast.makeText(
                 this@VocabularyActivity,
-                res.getOrNull() ?: (res.exceptionOrNull()?.message ?: "Yükleme hatası"),
+                res.getOrNull() ?: (res.exceptionOrNull()?.message ?: tr("Yükleme hatası", "Upload failed", "上传失败")),
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -240,7 +243,7 @@ class VocabularyActivity : AppCompatActivity() {
     private fun startFlashcards() {
         val deck = allEntries.filter { !it.mastered }.ifEmpty { allEntries }
         if (deck.isEmpty()) {
-            Toast.makeText(this, "Çalışılacak kavram yok", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Çalışılacak kavram yok", "No concepts to study", "没有可学习的生词"), Toast.LENGTH_SHORT).show()
             return
         }
         showFlashcardFront(deck, 0)
@@ -248,7 +251,7 @@ class VocabularyActivity : AppCompatActivity() {
 
     private fun showFlashcardFront(deck: List<VocabularyEntry>, index: Int) {
         if (index >= deck.size) {
-            Toast.makeText(this, "Tüm kartlar tamamlandı!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Tüm kartlar tamamlandı!", "All cards completed!", "所有卡片已学习完成！"), Toast.LENGTH_SHORT).show()
             reload()
             return
         }
@@ -263,12 +266,12 @@ class VocabularyActivity : AppCompatActivity() {
             }
         }
         AlertDialog.Builder(this)
-            .setTitle("Çalışma Kartı (${index + 1} / ${deck.size})")
+            .setTitle(tr("Çalışma Kartı (${index + 1} / ${deck.size})", "Flashcard (${index + 1} / ${deck.size})", "学习卡片（${index + 1} / ${deck.size}）"))
             .setMessage(frontMsg)
-            .setPositiveButton("Anlamı Göster") { _, _ ->
+            .setPositiveButton(tr("Anlamı Göster", "Show Meaning", "显示释义")) { _, _ ->
                 showFlashcardBack(deck, index)
             }
-            .setNegativeButton("Kapat", null)
+            .setNegativeButton(tr("Kapat", "Close", "关闭"), null)
             .show()
     }
 
@@ -277,23 +280,23 @@ class VocabularyActivity : AppCompatActivity() {
         val backMsg = buildString {
             append(card.word).append("\n\n")
             if (card.translation.isNotBlank()) {
-                append("Çeviri: ").append(card.translation).append("\n\n")
+                append(tr("Çeviri: ", "Translation: ", "翻译：")).append(card.translation).append("\n\n")
             }
             if (card.definition.isNotBlank()) {
                 append(card.definition)
             }
         }
         AlertDialog.Builder(this)
-            .setTitle("Kart (${index + 1} / ${deck.size})")
+            .setTitle(tr("Kart (${index + 1} / ${deck.size})", "Card (${index + 1} / ${deck.size})", "卡片（${index + 1} / ${deck.size}）"))
             .setMessage(backMsg)
-            .setPositiveButton("Öğrendim") { _, _ ->
+            .setPositiveButton(tr("Öğrendim", "Got It", "已掌握")) { _, _ ->
                 db.setVocabularyMastered(card.id, true)
                 showFlashcardFront(deck, index + 1)
             }
-            .setNeutralButton("Tekrar Çalış") { _, _ ->
+            .setNeutralButton(tr("Tekrar Çalış", "Study Again", "再次学习")) { _, _ ->
                 showFlashcardFront(deck, index + 1)
             }
-            .setNegativeButton("Bitir") { _, _ -> reload() }
+            .setNegativeButton(tr("Bitir", "Finish", "完成")) { _, _ -> reload() }
             .show()
     }
 

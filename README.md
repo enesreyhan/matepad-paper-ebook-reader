@@ -1,8 +1,8 @@
 # E-Book Reader / E-Kitap Okuyucu — HUAWEI MatePad Paper (E-Ink)
 
-Amazon Kindle-inspired, high-contrast **EPUB, PDF & TXT** reader built specifically for **HUAWEI MatePad Paper (`HMW-W09`, HarmonyOS 2.1.0)** and E-Ink Android devices — with **English & Turkish** UI support and zero Google Play Services dependency.
+Amazon Kindle-inspired, high-contrast **EPUB, PDF & TXT** reader built specifically for **HUAWEI MatePad Paper (`HMW-W09`, HarmonyOS 2.1.0)** and E-Ink Android devices — with **English, Turkish & Simplified Chinese** UI support and zero Google Play Services dependency.
 
-Amazon Kindle arayüzünden esinlenerek **HUAWEI MatePad Paper (`HMW-W09`, HarmonyOS 2.1.0)** ve E-Ink cihazlar için geliştirilmiş, Google Play Servisleri (GMS) gerektirmeyen, **Türkçe ve İngilizce** dil destekli **EPUB, PDF ve TXT** okuyucu.
+Amazon Kindle arayüzünden esinlenerek **HUAWEI MatePad Paper (`HMW-W09`, HarmonyOS 2.1.0)** ve E-Ink cihazlar için geliştirilmiş, Google Play Servisleri (GMS) gerektirmeyen, **Türkçe, İngilizce ve Basitleştirilmiş Çince** dil destekli **EPUB, PDF ve TXT** okuyucu.
 
 [**📥 Download Latest APK / Son APK Sürümünü İndir**](https://github.com/enesreyhan/matepad-paper-ebook-reader/releases/latest)
 
@@ -30,7 +30,7 @@ Amazon Kindle arayüzünden esinlenerek **HUAWEI MatePad Paper (`HMW-W09`, Harmo
 
 ## Features (English)
 
-- **Bilingual UI (`English` & `Türkçe`):** Automatically follows your device language out of the box, or switch anytime via *Settings > Languages and dictionaries*.
+- **Multilingual UI (`English`, `Türkçe` & `简体中文`):** Automatically follows your device language out of the box, or switch anytime via *Settings > Languages and dictionaries* (界面语言: *设置 > 语言与词典*).
 - **E-Ink Optimized Kindle Reading Experience:** Zero animations, crisp 16-level grayscale contrast, custom `.ttf`/`.otf` font import, font weight, margins, line spacing, orientation lock, saved display themes, Page Flip (`↩ Return to Location`), and configurable full-screen E-Ink page refresh.
 - **Kindle Paperwhite-Style Interface (new in v1.9.0):** Pull-down quick settings (brightness, warmth, dark mode, Wi-Fi, Bluetooth, sync), bottom sheets for filters, sorting and contents, a four-tab `Aa` panel (*Themes, Font, Layout, More*), a 3×3 page grid, and grid or list library views.
 - **Finger Text Highlighting on EPUB, PDF & TXT:** Long-press and drag across words on both EPUBs and PDFs (powered by `PdfRenderer` + `pdfbox-android` word coordinates) to **Highlight**, **Underline**, **Add Notes (`✎`)**, **Search in Book**, or run **X-Ray**.
@@ -43,7 +43,7 @@ Amazon Kindle arayüzünden esinlenerek **HUAWEI MatePad Paper (`HMW-W09`, Harmo
 
 ## Özellikler (Türkçe)
 
-- **Çift Dil Desteği (`Türkçe` & `English`):** Cihaz dilini otomatik algılar; ayrıca *Ayarlar > Dil ve Sözlükler* satırından tek dokunuşla anında değiştirilebilir.
+- **Çok Dilli Destek (`Türkçe`, `English` & `简体中文`):** Cihaz dilini otomatik algılar; ayrıca *Ayarlar > Dil ve Sözlükler* satırından tek dokunuşla anında değiştirilebilir.
 - **E-Ink Odaklı Kindle Okuma Deneyimi:** Sıfır animasyon, iz bırakmayan yüksek kontrast, özel `.ttf`/`.otf` font yükleme, kayıtlı görünüm temaları (`Aa`), *Page Flip* ve tam ekran E-Ink sayfa yenileme.
 - **Kindle Paperwhite Tarzı Arayüz (v1.9.0 ile yeni):** Yukarıdan açılan hızlı ayarlar (parlaklık, sıcak ışık, koyu mod, Wi-Fi, Bluetooth, senkronizasyon), filtre, sıralama ve içindekiler çekmeceleri, dört sekmeli `Aa` paneli (*Temalar, Yazı Tipi, Düzen, Diğer*), 3×3 sayfa ızgarası, ızgara veya liste kitaplık görünümü.
 - **EPUB, PDF ve TXT'de Parmakla Metin Vurgulama:** PDF sayfaları dahil kelimelere basılı tutup sürükleyerek **Vurgula**, **Alt Çiz**, **Not Ekle (`✎`)**, **Kitap İçi Arama** ve **X-Ray** araçlarını kullanabilirsiniz. PDF'leri ister sürekli dikey kaydırarak ister sağa/sola dokunarak okuyabilirsiniz.

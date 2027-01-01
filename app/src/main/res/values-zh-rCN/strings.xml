@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">电子书阅读器</string>
+    <string name="nav_home">主页</string>
+    <string name="nav_library">书库</string>
+    <string name="continue_reading">继续阅读</string>
+    <string name="recent_books">最近添加</string>
+    <string name="add_book">添加图书</string>
+    <string name="scan_books">扫描文件夹</string>
+    <string name="search_hint">搜索书库…</string>
+    <string name="empty_library_title">书库为空</string>
+    <string name="empty_library_desc">从设备添加 EPUB、PDF 或 TXT 文件，或扫描本地文件夹。</string>
+    <string name="filter_all">全部</string>
+    <string name="filter_epub">EPUB</string>
+    <string name="filter_pdf">PDF</string>
+    <string name="filter_unread">未读</string>
+    <string name="filter_finished">已读完</string>
+    <string name="sort_recent">最近阅读</string>
+    <string name="sort_title">标题 (A-Z)</string>
+    <string name="sort_author">作者 (A-Z)</string>
+    <string name="toc_title">目录</string>
+    <string name="bookmarks_title">书签</string>
+    <string name="display_settings">显示设置</string>
+    <string name="permission_needed">扫描本地图书需要存储权限。您仍然可以通过“添加图书”选择文件。</string>
+    <string name="boot_accessibility_label">电子书阅读器开机服务</string>
+    <string name="boot_accessibility_desc">仅用于在平板开机时自动启动电子书阅读器。不读取任何屏幕内容，也不会在后台消耗电量。</string>
+</resources>

@@ -37,7 +37,7 @@ object PublicStorageWriter {
             if (existingUri != null) {
                 resolver.openOutputStream(existingUri, "wt")?.use { out ->
                     out.write(finalContent.toByteArray(Charsets.UTF_8))
-                } ?: throw IllegalStateException("Dosya güncellenemedi: $fileName")
+                } ?: throw IllegalStateException(LocaleHelper.t(context, "Dosya güncellenemedi: $fileName", "Could not update file: $fileName", "无法更新文件：$fileName"))
                 return "Documents/$fileName"
             }
 
@@ -47,10 +47,10 @@ object PublicStorageWriter {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS)
             }
             val uri = resolver.insert(collection, values)
-                ?: throw IllegalStateException("Documents klasöründe dosya oluşturulamadı")
+                ?: throw IllegalStateException(LocaleHelper.t(context, "Documents klasöründe dosya oluşturulamadı", "Could not create file in Documents folder", "无法在 Documents 文件夹中创建文件"))
             resolver.openOutputStream(uri)?.use { out ->
                 out.write(finalContent.toByteArray(Charsets.UTF_8))
-            } ?: throw IllegalStateException("Dosyaya yazılamadı")
+            } ?: throw IllegalStateException(LocaleHelper.t(context, "Dosyaya yazılamadı", "Could not write to file", "无法写入文件"))
             return "Documents/$fileName"
         } else {
             val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
@@ -86,10 +86,10 @@ object PublicStorageWriter {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS)
             }
             val uri = resolver.insert(collection, values)
-                ?: throw IllegalStateException("Documents klasöründe PDF oluşturulamadı")
+                ?: throw IllegalStateException(LocaleHelper.t(context, "Documents klasöründe PDF oluşturulamadı", "Could not create PDF in Documents folder", "无法在 Documents 文件夹中创建 PDF"))
             resolver.openOutputStream(uri)?.use { out ->
                 sourceFile.inputStream().use { input -> input.copyTo(out) }
-            } ?: throw IllegalStateException("PDF yazılamadı")
+            } ?: throw IllegalStateException(LocaleHelper.t(context, "PDF yazılamadı", "Could not write PDF", "无法写入 PDF"))
             return "Documents/$destFileName"
         } else {
             val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
@@ -109,10 +109,10 @@ object PublicStorageWriter {
                 put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/EKitapOkuyucu")
             }
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("Görüntü oluşturulamadı")
+                ?: throw IllegalStateException(LocaleHelper.t(context, "Görüntü oluşturulamadı", "Could not create image", "无法创建图片"))
             resolver.openOutputStream(uri)?.use { out ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
-            } ?: throw IllegalStateException("Görüntü kaydedilemedi")
+            } ?: throw IllegalStateException(LocaleHelper.t(context, "Görüntü kaydedilemedi", "Could not save image", "无法保存图片"))
             return "Pictures/EKitapOkuyucu/$fileName"
         } else {
             val dir = File(
