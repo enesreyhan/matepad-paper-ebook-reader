@@ -100,8 +100,13 @@ class BookAdapter(
                 statusText.visibility = View.VISIBLE
                 statusText.text = when {
                     book.isFinished -> LocaleHelper.t(ctx, "Okundu", "Read")
-                    gridCard -> if (LocaleHelper.isEnglish(ctx)) "$pct%" else "%$pct"
-                    else -> if (LocaleHelper.isEnglish(ctx)) "${pct.coerceAtLeast(1)}% Read" else "%${pct.coerceAtLeast(1)} Okundu"
+                    gridCard -> if (LocaleHelper.isTurkish(ctx)) "%$pct" else "$pct%"
+                    else -> LocaleHelper.t(
+                        ctx,
+                        "%${pct.coerceAtLeast(1)} Okundu",
+                        "${pct.coerceAtLeast(1)}% Read",
+                        "已读 ${pct.coerceAtLeast(1)}%"
+                    )
                 }
             }
 

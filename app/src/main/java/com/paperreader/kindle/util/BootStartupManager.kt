@@ -440,7 +440,7 @@ object BootStartupManager {
         }
 
         val subtitleView = TextView(context).apply {
-            text = "Kitaplığınız hazır"
+            text = LocaleHelper.t(context, "Kitaplığınız hazır", "Your library is ready", "您的书库已就绪")
             typeface = Typeface.SERIF
             setTextColor(Color.DKGRAY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
@@ -454,7 +454,7 @@ object BootStartupManager {
         }
 
         val actionBtn = TextView(context).apply {
-            text = "Okumaya Başlamak İçin Dokunun"
+            text = LocaleHelper.t(context, "Okumaya Başlamak İçin Dokunun", "Tap to Start Reading", "点击开始阅读")
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
@@ -540,10 +540,10 @@ object BootStartupManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
             val channel = NotificationChannel(
                 BOOT_CHANNEL_ID,
-                "Açılışta Otomatik Başlatma",
+                LocaleHelper.t(context, "Açılışta Otomatik Başlatma", "Boot Auto-start", "开机自动启动"),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Cihaz açıldığında E-Kitap Okuyucu uygulamasını başlatır"
+                description = LocaleHelper.t(context, "Cihaz açıldığında E-Kitap Okuyucu uygulamasını başlatır", "Launches E-Book Reader when the device powers on", "在设备开机时启动电子书阅读器")
                 setSound(null, null)
                 enableVibration(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -558,7 +558,7 @@ object BootStartupManager {
         return NotificationCompat.Builder(context, BOOT_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_app_logo)
             .setContentTitle(context.getString(R.string.app_name))
-            .setContentText("E-Kitap Okuyucu başlatılıyor…")
+            .setContentText(LocaleHelper.t(context, "E-Kitap Okuyucu başlatılıyor…", "Starting E-Book Reader…", "正在启动电子书阅读器…"))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setOngoing(false)

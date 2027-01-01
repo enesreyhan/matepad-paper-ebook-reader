@@ -86,10 +86,10 @@ class MainActivity : AppCompatActivity() {
                     BookImporter.importFromUri(this@MainActivity, uri, db)
                 }
                 if (imported != null) {
-                    Toast.makeText(this@MainActivity, "\"${imported.title}\" eklendi", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, tr("\"${imported.title}\" eklendi", "\"${imported.title}\" added", "《${imported.title}》已添加"), Toast.LENGTH_SHORT).show()
                     reloadBooks()
                 } else {
-                    Toast.makeText(this@MainActivity, "Dosya içe aktarılamadı", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, tr("Dosya içe aktarılamadı", "Could not import file", "文件导入失败"), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -109,7 +109,8 @@ class MainActivity : AppCompatActivity() {
         super.attachBaseContext(LocaleHelper.wrapContext(newBase))
     }
 
-    private fun tr(trText: String, enText: String): String = LocaleHelper.t(this, trText, enText)
+    private fun tr(trText: String, enText: String, zhText: String? = null): String =
+        LocaleHelper.t(this, trText, enText, zhText)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -186,7 +187,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshOwnerBanner() {
         val owner = ReaderSettings.getOwnerInfo(this)
         if (owner.isNotBlank()) {
-            binding.txtOwnerInfoBanner.text = tr("Cihaz Sahibi: $owner", "Device Owner: $owner")
+            binding.txtOwnerInfoBanner.text = tr("Cihaz Sahibi: $owner", "Device Owner: $owner", "设备所有者：$owner")
             binding.txtOwnerInfoBanner.visibility = View.VISIBLE
         } else {
             binding.txtOwnerInfoBanner.visibility = View.GONE
@@ -203,25 +204,25 @@ class MainActivity : AppCompatActivity() {
 
         binding.root.visibility = View.INVISIBLE
         val input = EditText(this).apply {
-            hint = "PIN Şifresi"
+            hint = tr("PIN Şifresi", "PIN code", "PIN 码")
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             setPadding(36, 24, 36, 24)
         }
         AlertDialog.Builder(this)
-            .setTitle("E-Kitap Okuyucu Kilitli")
+            .setTitle(tr("E-Kitap Okuyucu Kilitli", "E-Book Reader Locked", "电子书阅读器已锁定"))
             .setCancelable(false)
             .setView(input)
-            .setPositiveButton("Aç") { _, _ ->
+            .setPositiveButton(tr("Aç", "Unlock", "解锁")) { _, _ ->
                 if (input.text.toString().trim() == pin) {
                     pinUnlocked = true
                     binding.root.visibility = View.VISIBLE
                     maybeOpenLastBookAfterBoot()
                 } else {
-                    Toast.makeText(this, "Hatalı PIN", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, tr("Hatalı PIN", "Incorrect PIN", "PIN 码错误"), Toast.LENGTH_SHORT).show()
                     verifyPinIfRequired()
                 }
             }
-            .setNegativeButton("Çıkış") { _, _ ->
+            .setNegativeButton(tr("Çıkış", "Exit", "退出")) { _, _ ->
                 if (!BootStartupManager.isCurrentDefaultHomeApp(this)) finish()
             }
             .show()
@@ -555,14 +556,14 @@ class MainActivity : AppCompatActivity() {
         val pdfCount = allBooks.count { it.format == BookFormat.PDF }
         val txtCount = allBooks.count { it.format == BookFormat.TXT }
 
-        binding.pillStatusDownloaded.text = tr("İndirilenler ($total)", "Downloaded ($total)")
+        binding.pillStatusDownloaded.text = tr("İndirilenler ($total)", "Downloaded ($total)", "已下载 ($total)")
         binding.pillStatusUnread.text = tr("Okunmamış ($unreadCount)", "Unread ($unreadCount)")
         binding.pillStatusRead.text = tr("Okunan ($readCount)", "Read ($readCount)")
 
-        binding.pillTypeAll.text = tr("Tümü ($total)", "All ($total)")
+        binding.pillTypeAll.text = tr("Tümü ($total)", "All ($total)", "全部 ($total)")
         binding.pillTypeEpub.text = "EPUB ($epubCount)"
         binding.pillTypePdf.text = "PDF ($pdfCount)"
-        binding.pillTypeTxt.text = tr("Belge/TXT ($txtCount)", "Documents ($txtCount)")
+        binding.pillTypeTxt.text = tr("Belge/TXT ($txtCount)", "Documents ($txtCount)", "文档 ($txtCount)")
 
         stylePill(binding.pillStatusDownloaded, statusFilter == StatusFilter.ALL)
         stylePill(binding.pillStatusUnread, statusFilter == StatusFilter.UNREAD)
@@ -664,7 +665,7 @@ class MainActivity : AppCompatActivity() {
     private fun startFlashcards() {
         val deck = allVocab.filter { !it.mastered }.ifEmpty { allVocab }
         if (deck.isEmpty()) {
-            Toast.makeText(this, "Çalışılacak kavram yok", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Çalışılacak kavram yok", "No concepts to study", "没有可学习的生词"), Toast.LENGTH_SHORT).show()
             return
         }
         showFlashcardFront(deck, 0)
@@ -672,7 +673,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showFlashcardFront(deck: List<VocabularyEntry>, index: Int) {
         if (index >= deck.size) {
-            Toast.makeText(this, "Tüm kartlar tamamlandı!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Tüm kartlar tamamlandı!", "All cards completed!", "所有卡片已学习完成！"), Toast.LENGTH_SHORT).show()
             reloadVocab()
             return
         }
@@ -687,10 +688,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         AlertDialog.Builder(this)
-            .setTitle("Çalışma Kartı (${index + 1} / ${deck.size})")
+            .setTitle(tr("Çalışma Kartı (${index + 1} / ${deck.size})", "Flashcard (${index + 1} / ${deck.size})", "学习卡片（${index + 1} / ${deck.size}）"))
             .setMessage(frontMsg)
-            .setPositiveButton("Anlamı Göster") { _, _ -> showFlashcardBack(deck, index) }
-            .setNegativeButton("Kapat", null)
+            .setPositiveButton(tr("Anlamı Göster", "Show Meaning", "显示释义")) { _, _ -> showFlashcardBack(deck, index) }
+            .setNegativeButton(tr("Kapat", "Close", "关闭"), null)
             .show()
     }
 
@@ -699,53 +700,53 @@ class MainActivity : AppCompatActivity() {
         val backMsg = buildString {
             append(card.word).append("\n\n")
             if (card.translation.isNotBlank()) {
-                append("Çeviri: ").append(card.translation).append("\n\n")
+                append(tr("Çeviri: ", "Translation: ", "翻译：")).append(card.translation).append("\n\n")
             }
             if (card.definition.isNotBlank()) {
                 append(card.definition)
             }
         }
         AlertDialog.Builder(this)
-            .setTitle("Kart (${index + 1} / ${deck.size})")
+            .setTitle(tr("Kart (${index + 1} / ${deck.size})", "Card (${index + 1} / ${deck.size})", "卡片（${index + 1} / ${deck.size}）"))
             .setMessage(backMsg)
-            .setPositiveButton("Öğrendim") { _, _ ->
+            .setPositiveButton(tr("Öğrendim", "Got It", "已掌握")) { _, _ ->
                 db.setVocabularyMastered(card.id, true)
                 showFlashcardFront(deck, index + 1)
             }
-            .setNeutralButton("Tekrar Çalış") { _, _ ->
+            .setNeutralButton(tr("Tekrar Çalış", "Study Again", "再次学习")) { _, _ ->
                 showFlashcardFront(deck, index + 1)
             }
-            .setNegativeButton("Bitir") { _, _ -> reloadVocab() }
+            .setNegativeButton(tr("Bitir", "Finish", "完成")) { _, _ -> reloadVocab() }
             .show()
     }
 
     private fun startVocabDriveExport() {
         if (allVocab.isEmpty()) {
-            Toast.makeText(this, "Aktarılacak kavram yok", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Aktarılacak kavram yok", "No concepts to export", "没有可导出的生词"), Toast.LENGTH_SHORT).show()
             return
         }
         if (!ensureDriveWriteReady()) return
-        pickDriveFolder(listOf(DriveFolder("root", "Drive Ana Klasör"))) { folder ->
+        pickDriveFolder(listOf(DriveFolder("root", tr("Drive Ana Klasör", "Drive Root Folder", "Drive 根目录")))) { folder ->
             val targetList = when (vocabFilterMode) {
                 0 -> allVocab.filter { !it.mastered }.ifEmpty { allVocab }
                 1 -> allVocab.filter { it.mastered }.ifEmpty { allVocab }
                 else -> allVocab
             }
-            Toast.makeText(this, "\"${folder.name}\" klasörüne yükleniyor…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("\"${folder.name}\" klasörüne yükleniyor…", "Uploading to folder \"${folder.name}\"…", "正在上传到文件夹“${folder.name}”…"), Toast.LENGTH_SHORT).show()
             lifecycleScope.launch {
                 val res = withContext(Dispatchers.IO) {
                     try {
-                        val token = auth.getValidAccessToken() ?: throw IllegalStateException("Oturum geçersiz")
+                        val token = auth.getValidAccessToken() ?: throw IllegalStateException(tr("Oturum geçersiz", "Session expired", "登录状态已失效"))
                         val md = DriveApiClient.formatVocabularyMarkdown(targetList)
                         DriveApiClient.uploadMarkdownFile(token, folder.id, "Kavramlar.md", md)
-                        Result.success("${targetList.size} kavram \"Kavramlar.md\" olarak Drive'a yüklendi!")
+                        Result.success(tr("${targetList.size} kavram \"Kavramlar.md\" olarak Drive'a yüklendi!", "${targetList.size} concepts uploaded to Drive as \"Kavramlar.md\"!", "${targetList.size} 个生词已作为“Kavramlar.md”上传到 Drive！"))
                     } catch (e: Exception) {
                         Result.failure(e)
                     }
                 }
                 Toast.makeText(
                     this@MainActivity,
-                    res.getOrNull() ?: (res.exceptionOrNull()?.message ?: "Yükleme hatası"),
+                    res.getOrNull() ?: (res.exceptionOrNull()?.message ?: tr("Yükleme hatası", "Upload failed", "上传失败")),
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -845,7 +846,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.mainBtnClearEpubCache.setOnClickListener {
             File(filesDir, "epub_cache").deleteRecursively()
-            Toast.makeText(this, "EPUB önbelleği temizlendi", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("EPUB önbelleği temizlendi", "EPUB cache cleared", "EPUB 缓存已清除"), Toast.LENGTH_SHORT).show()
             refreshSettingsTabUi()
         }
 
@@ -882,7 +883,8 @@ class MainActivity : AppCompatActivity() {
         val langLabel = when (langMode) {
             LocaleHelper.LANG_TR -> "Türkçe"
             LocaleHelper.LANG_EN -> "English"
-            else -> tr("Sistem (Türkçe)", "System (English)")
+            LocaleHelper.LANG_ZH -> "简体中文"
+            else -> tr("Sistem Varsayılanı", "System Default", "跟随系统")
         }
         binding.valAppLanguage.text = "$langLabel  ›"
 
@@ -922,15 +924,13 @@ class MainActivity : AppCompatActivity() {
         val booksDirSize = dirSizeBytes(File(filesDir, "books"))
         val cacheDirSize = dirSizeBytes(File(filesDir, "epub_cache"))
         val bookCount = db.getAllBooks().size
-        binding.mainTxtStorageSummary.text = tr(
-            "$bookCount kitap · İndirilenler: ${formatSize(booksDirSize)} · Önbellek: ${formatSize(cacheDirSize)}",
-            "$bookCount books · Downloaded: ${formatSize(booksDirSize)} · Cache: ${formatSize(cacheDirSize)}"
+        binding.mainTxtStorageSummary.text = tr("$bookCount kitap · İndirilenler: ${formatSize(booksDirSize)} · Önbellek: ${formatSize(cacheDirSize)}", "$bookCount books · Downloaded: ${formatSize(booksDirSize)} · Cache: ${formatSize(cacheDirSize)}", "$bookCount 本书 · 已下载：${formatSize(booksDirSize)} · 缓存：${formatSize(cacheDirSize)}"
         )
 
         val stat = StatFs(filesDir.absolutePath)
         val diag = BootStartupManager.getLastDiagnostic(this)
         val diagLine = if (diag.isNotBlank()) {
-            tr("\nSon Açılış Kaydı: $diag", "\nLast Boot Event: $diag")
+            tr("\nSon Açılış Kaydı: $diag", "\nLast Boot Event: $diag", "\n上次启动记录：$diag")
         } else ""
         val appTitle = getString(R.string.app_name)
         val version = packageManager.getPackageInfo(packageName, 0).versionName
@@ -938,21 +938,24 @@ class MainActivity : AppCompatActivity() {
             "${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT}) · " +
                 "Boş Alan: ${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · $appTitle v$version$diagLine",
             "${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT}) · " +
-                "Free Space: ${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · $appTitle v$version$diagLine"
+                "Free Space: ${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · $appTitle v$version$diagLine",
+            "${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT}) · " +
+                "可用空间：${formatSize(stat.availableBytes)} / ${formatSize(stat.totalBytes)} · $appTitle v$version$diagLine"
         )
     }
 
     private fun showLanguagePickerDialog() {
         val currentMode = LocaleHelper.getLanguageMode(this)
-        val modes = arrayOf(LocaleHelper.LANG_SYSTEM, LocaleHelper.LANG_TR, LocaleHelper.LANG_EN)
+        val modes = arrayOf(LocaleHelper.LANG_SYSTEM, LocaleHelper.LANG_TR, LocaleHelper.LANG_EN, LocaleHelper.LANG_ZH)
         val labels = arrayOf(
-            tr("Sistem Varsayılanı (System Default)", "System Default (Sistem Varsayılanı)"),
+            tr("Sistem Varsayılanı", "System Default", "跟随系统"),
             "Türkçe",
-            "English"
+            "English",
+            "简体中文"
         )
         val checkedIdx = modes.indexOf(currentMode).coerceAtLeast(0)
         AlertDialog.Builder(this)
-            .setTitle(tr("Uygulama Dili / App Language", "App Language / Uygulama Dili"))
+            .setTitle(tr("Uygulama Dili / App Language", "App Language", "应用语言 / Language"))
             .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
                 dialog.dismiss()
                 val chosen = modes[which]
@@ -998,7 +1001,7 @@ class MainActivity : AppCompatActivity() {
                 startActivity(intent)
                 Toast.makeText(
                     this,
-                    "Huawei Drive sekmesinden indirdiğiniz kitaba dokunup E-Kitap Okuyucu ile açabilirsiniz.",
+                    tr("Huawei Drive sekmesinden indirdiğiniz kitaba dokunup E-Kitap Okuyucu ile açabilirsiniz.", "You can tap books downloaded in the Huawei Drive tab and open them with E-Book Reader.", "在华为云盘标签页下载图书后，点击即可使用本阅读器打开。"),
                     Toast.LENGTH_LONG
                 ).show()
                 return
@@ -1038,26 +1041,26 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cloud.huawei.com")))
         } catch (_: Exception) {
-            Toast.makeText(this, "Tarayıcı bulunamadı", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Tarayıcı bulunamadı", "No browser found", "未找到可用的浏览器"), Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun showHomeLauncherModeDialog() {
         val isDefaultHome = BootStartupManager.isCurrentDefaultHomeApp(this)
         val msg = if (isDefaultHome) {
-            "E-Kitap Okuyucu şu an cihazın Varsayılan Başlangıç Uygulaması (Ana Ekran) olarak aktif. Cihaz açılır açılmaz doğrudan bu uygulama açılır."
+            tr("E-Kitap Okuyucu şu an cihazın Varsayılan Başlangıç Uygulaması (Ana Ekran) olarak aktif. Cihaz açılır açılmaz doğrudan bu uygulama açılır.", "E-Book Reader is currently active as the default Home launcher. It opens directly every time the device powers on.", "本应用当前已设为默认主屏幕（桌面）。每次开机都会直接进入本应用。")
         } else {
-            "Bu mod etkinleştirildiğinde tablet açıldığı anda hiçbir bekleme olmadan doğrudan E-Kitap Okuyucu açılır ve Ana Ekran (○) tuşu her zaman bu uygulamaya döner.\n\nİstediğiniz zaman buradan tek dokunuşla normal Huawei ana ekranına dönebilirsiniz."
+            tr("Bu mod etkinleştirildiğinde tablet açıldığı anda hiçbir bekleme olmadan doğrudan E-Kitap Okuyucu açılır ve Ana Ekran (○) tuşu her zaman bu uygulamaya döner.\n\nİstediğiniz zaman buradan tek dokunuşla normal Huawei ana ekranına dönebilirsiniz.", "When enabled, the tablet opens E-Book Reader immediately at boot and the Home (○) button always returns here.\n\nYou can switch back to the normal Huawei home screen anytime with a single tap here.", "开启后，平板开机会立即进入本阅读器，主屏幕（○）键也始终返回本应用。\n\n您可以随时在此一键切回华为默认主屏幕。")
         }
         AlertDialog.Builder(this)
-            .setTitle("Kindle Ana Ekran (Başlatıcı) Modu")
+            .setTitle(tr("Kindle Ana Ekran (Başlatıcı) Modu", "Kindle Home (Launcher) Mode", "Kindle 主屏幕（启动器）模式"))
             .setMessage(msg)
-            .setPositiveButton("Varsayılan Ana Ekran Yap") { _, _ ->
+            .setPositiveButton(tr("Varsayılan Ana Ekran Yap", "Set as Default Home", "设为默认主屏幕")) { _, _ ->
                 BootStartupManager.setHomeLauncherAliasEnabled(this, true)
                 refreshSettingsTabUi()
                 Toast.makeText(
                     this,
-                    "Açılan ekranda 'Başlangıç uygulaması' olarak 'E-Kitap Okuyucu'yu seçin",
+                    tr("Açılan ekranda 'Başlangıç uygulaması' olarak 'E-Kitap Okuyucu'yu seçin", "On the next screen, select 'E-Book Reader' as the 'Home app'", "在打开的页面中选择本应用作为“主屏幕应用”"),
                     Toast.LENGTH_LONG
                 ).show()
                 try {
@@ -1070,12 +1073,12 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            .setNeutralButton("Normal Ana Ekrana Dön") { _, _ ->
+            .setNeutralButton(tr("Normal Ana Ekrana Dön", "Return to Normal Home Screen", "恢复系统默认主屏幕")) { _, _ ->
                 BootStartupManager.setHomeLauncherAliasEnabled(this, false)
                 refreshSettingsTabUi()
-                Toast.makeText(this, "Normal Huawei ana ekranına dönüldü", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("Normal Huawei ana ekranına dönüldü", "Returned to normal Huawei home screen", "已恢复华为默认主屏幕"), Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Kapat", null)
+            .setNegativeButton(tr("Kapat", "Close", "关闭"), null)
             .show()
     }
 
@@ -1084,13 +1087,13 @@ class MainActivity : AppCompatActivity() {
         val accessOk = BootStartupManager.isBootAccessibilityServiceEnabled(this)
         val batteryOk = BootStartupManager.isIgnoringBatteryOptimizations(this)
         val items = arrayOf(
-            "${if (overlayOk) "✓" else "1."} Diğer Uygulamaların Üzerinde Göster (${if (overlayOk) "Verildi" else "Gerekli"})",
-            "${if (accessOk) "✓" else "2."} Kesin Açılış Servisi — Erişilebilirlik (${if (accessOk) "Etkin" else "Önerilir"})",
-            "${if (batteryOk) "✓" else "3."} Pil İyileştirmesini Yoksay (${if (batteryOk) "Verildi" else "Önerilir"})",
-            "4. Pil > Uygulama Başlatma Ekranı (Varsa)"
+            tr("1. Diğer Uygulamaların Üzerinde Göster (${if (overlayOk) "Verildi ✓" else "Gerekli"})", "1. Display over other apps (${if (overlayOk) "Granted ✓" else "Required"})", "1. 显示在其他应用上层（${if (overlayOk) "已授予 ✓" else "必需"}）"),
+            tr("2. Kesin Açılış Servisi — Erişilebilirlik (${if (accessOk) "Etkin ✓" else "Önerilir"})", "2. Reliable Boot Service — Accessibility (${if (accessOk) "Enabled ✓" else "Recommended"})", "2. 可靠开机服务（无障碍权限）（${if (accessOk) "已开启 ✓" else "建议开启"}）"),
+            tr("3. Pil İyileştirmesini Yoksay (${if (batteryOk) "Verildi ✓" else "Önerilir"})", "3. Ignore Battery Optimization (${if (batteryOk) "Granted ✓" else "Recommended"})", "3. 忽略电池优化（${if (batteryOk) "已允许 ✓" else "建议允许"}）"),
+            tr("4. Pil > Uygulama Başlatma Ekranı (Varsa)", "4. Battery > App Launch Screen (if available)", "4. 电池 > 应用启动管理页面（如有）")
         )
         AlertDialog.Builder(this)
-            .setTitle("HarmonyOS Açılışta Başlatma İzinleri")
+            .setTitle(tr("HarmonyOS Açılışta Başlatma İzinleri", "HarmonyOS Boot Auto-start Permissions", "HarmonyOS 开机自启权限"))
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> {
@@ -1102,17 +1105,18 @@ class MainActivity : AppCompatActivity() {
                     }
                     1 -> {
                         AlertDialog.Builder(this)
-                            .setTitle("E-Kitap Okuyucu Açılış Servisi")
+                            .setTitle(tr("E-Kitap Okuyucu Açılış Servisi", "E-Book Reader Boot Service", "电子书阅读器开机服务"))
                             .setMessage(
-                                "HarmonyOS güvenlik kısıtlamaları nedeniyle 'Uygulama Başlatma' menüsü gizli veya kilitli olsa bile, Erişilebilirlik Servisi her açılışta uygulamayı kesin olarak başlatır.\n\n" +
-                                    "Açılacak ekranda:\n" +
-                                    "1. 'Yüklü Servisler' (veya en altta 'E-Kitap Okuyucu Açılış Servisi') satırına dokunun.\n" +
-                                    "2. Anahtarı 'Açık' konuma getirin."
+tr(
+                                    "HarmonyOS güvenlik kısıtlamaları nedeniyle 'Uygulama Başlatma' menüsü gizli veya kilitli olsa bile, Erişilebilirlik Servisi her açılışta uygulamayı kesin olarak başlatır.\n\nAçılacak ekranda:\n1. 'Yüklü Servisler' (veya en altta 'E-Kitap Okuyucu Açılış Servisi') satırına dokunun.\n2. Anahtarı 'Açık' konuma getirin.",
+                                    "Even if HarmonyOS hides or locks App Launch in system settings, the Accessibility Service reliably starts the app on boot.\n\nOn the screen that opens:\n1. Tap 'Installed Services' (or 'E-Book Reader Boot Service' at the bottom).\n2. Turn the switch On.",
+                                    "即使 HarmonyOS 隐藏或锁定了系统设置中的“应用启动管理”，无障碍服务也能确保每次开机可靠启动本应用。\n\n在打开的页面中：\n1. 点击“已安装的服务”（或底部的“电子书阅读器开机服务”）。\n2. 打开开关。"
+                                )
                             )
-                            .setPositiveButton("Erişilebilirlik Ayarlarını Aç") { _, _ ->
+                            .setPositiveButton(tr("Erişilebilirlik Ayarlarını Aç", "Open Accessibility Settings", "打开无障碍设置")) { _, _ ->
                                 BootStartupManager.openAccessibilitySettings(this)
                             }
-                            .setNegativeButton("İptal", null)
+                            .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
                             .show()
                     }
                     2 -> {
@@ -1124,34 +1128,36 @@ class MainActivity : AppCompatActivity() {
                     }
                     3 -> {
                         AlertDialog.Builder(this)
-                            .setTitle("Pil > Uygulama Başlatma")
+                            .setTitle(tr("Pil > Uygulama Başlatma", "Battery > App Launch", "电池 > 应用启动管理"))
                             .setMessage(
-                                "HarmonyOS üçüncü parti uygulamaların 'Uygulama Başlatma' ekranını doğrudan açmasını engeller.\n\n" +
-                                    "Şimdi Pil ayarları açılacak. Orada 'Uygulama başlatma' satırı varsa girip E-Kitap Okuyucu için 'Otomatik yönet'i kapatın.\n\n" +
-                                    "Not: MatePad Paper'da bu satır yoksa 1. ve 2. adımları (✓) yapmanız tek başına yeterlidir."
+tr(
+                                    "HarmonyOS üçüncü parti uygulamaların 'Uygulama Başlatma' ekranını doğrudan açmasını engeller.\n\nŞimdi Pil ayarları açılacak. Orada 'Uygulama başlatma' satırı varsa girip E-Kitap Okuyucu için 'Otomatik yönet'i kapatın.\n\nNot: MatePad Paper'da bu satır yoksa 1. ve 2. adımları (✓) yapmanız tek başına yeterlidir.",
+                                    "HarmonyOS blocks third-party apps from opening the App Launch screen directly.\n\nBattery settings will open now. If an 'App launch' entry is present, turn off 'Manage automatically' for E-Book Reader.\n\nNote: If MatePad Paper does not show that entry, completing steps 1 and 2 (✓) is sufficient.",
+                                    "HarmonyOS 不允许第三方应用直接打开“应用启动管理”页面。\n\n接下来将打开电池设置。如果其中有“应用启动管理”选项，请进入并将本应用的“自动管理”关闭。\n\n提示：如果 MatePad Paper 上没有该选项，只需完成第 1、2 步（✓）即可。"
+                                )
                             )
-                            .setPositiveButton("Pil Ayarlarını Aç") { _, _ ->
+                            .setPositiveButton(tr("Pil Ayarlarını Aç", "Open Battery Settings", "打开电池设置")) { _, _ ->
                                 BootStartupManager.openHuaweiBatterySettings(this)
                             }
-                            .setNegativeButton("Kapat", null)
+                            .setNegativeButton(tr("Kapat", "Close", "关闭"), null)
                             .show()
                     }
                 }
             }
-            .setNegativeButton("Tamam", null)
+            .setNegativeButton(tr("Tamam", "OK", "确定"), null)
             .show()
     }
 
     private fun ensureDriveWriteReady(): Boolean {
         if (!auth.isSignedIn() || !auth.hasDriveWriteScope()) {
             AlertDialog.Builder(this)
-                .setTitle("Google Drive Yazma İzni Gerekli")
-                .setMessage("Drive klasörüne aktarım için Google Drive hesabınıza yazma izniyle giriş yapın.")
-                .setPositiveButton("Drive'a Git") { _, _ ->
+                .setTitle(tr("Google Drive Yazma İzni Gerekli", "Google Drive Write Permission Required", "需要 Google Drive 写入权限"))
+                .setMessage(tr("Drive klasörüne aktarım için Google Drive hesabınıza yazma izniyle giriş yapın.", "Sign in to your Google Drive account with write permission to export to a Drive folder.", "导出到 Drive 文件夹需要以写入权限登录 Google Drive 账号。"))
+                .setPositiveButton(tr("Drive'a Git", "Open Drive", "前往 Drive")) { _, _ ->
                     if (!auth.hasDriveWriteScope()) auth.signOut()
                     startActivity(Intent(this, DriveActivity::class.java))
                 }
-                .setNegativeButton("İptal", null)
+                .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
                 .show()
             return false
         }
@@ -1166,23 +1172,23 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
-                    val token = auth.getValidAccessToken() ?: throw IllegalStateException("Oturum geçersiz")
+                    val token = auth.getValidAccessToken() ?: throw IllegalStateException(tr("Oturum geçersiz", "Session expired", "登录状态已失效"))
                     Result.success(DriveApiClient.listFolders(token, currentFolder.id))
                 } catch (e: Exception) {
                     Result.failure(e)
                 }
             }
             if (res.isFailure) {
-                Toast.makeText(this@MainActivity, res.exceptionOrNull()?.message ?: "Klasörler alınamadı", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, res.exceptionOrNull()?.message ?: tr("Klasörler alınamadı", "Could not load folders", "无法加载文件夹"), Toast.LENGTH_LONG).show()
                 return@launch
             }
             val subfolders = res.getOrNull().orEmpty()
             val items = mutableListOf<String>()
-            if (pathStack.size > 1) items.add("⬆ Üst Klasör")
+            if (pathStack.size > 1) items.add(tr("⬆ Üst Klasör", "⬆ Up One Folder", "⬆ 上一级文件夹"))
             subfolders.forEach { items.add("📁 ${it.name}") }
 
             AlertDialog.Builder(this@MainActivity)
-                .setTitle("Klasör Seç: ${pathStack.joinToString(" > ") { it.name }}")
+                .setTitle(tr("Klasör Seç: ${pathStack.joinToString(" > ") { it.name }}", "Choose Folder: ${pathStack.joinToString(" > ") { it.name }}", "选择文件夹：${pathStack.joinToString(" > ") { it.name }}"))
                 .setItems(items.toTypedArray()) { _, which ->
                     val hasUp = pathStack.size > 1
                     if (hasUp && which == 0) {
@@ -1192,22 +1198,22 @@ class MainActivity : AppCompatActivity() {
                         pickDriveFolder(pathStack + subfolders[idx], onChosen)
                     }
                 }
-                .setPositiveButton("Bu Klasöre Yükle") { _, _ -> onChosen(currentFolder) }
-                .setNeutralButton("+ Yeni Klasör") { _, _ ->
+                .setPositiveButton(tr("Bu Klasöre Yükle", "Upload to This Folder", "上传到此文件夹")) { _, _ -> onChosen(currentFolder) }
+                .setNeutralButton(tr("+ Yeni Klasör", "+ New Folder", "+ 新建文件夹")) { _, _ ->
                     val input = EditText(this@MainActivity).apply {
-                        hint = "Yeni klasör adı"
+                        hint = tr("Yeni klasör adı", "New folder name", "新建文件夹名称")
                         setPadding(36, 24, 36, 24)
                     }
                     AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Yeni Drive Klasörü")
+                        .setTitle(tr("Yeni Drive Klasörü", "New Drive Folder", "新建 Drive 文件夹"))
                         .setView(input)
-                        .setPositiveButton("Oluştur") { _, _ ->
+                        .setPositiveButton(tr("Oluştur", "Create", "创建")) { _, _ ->
                             val name = input.text.toString().trim()
                             if (name.isEmpty()) return@setPositiveButton
                             lifecycleScope.launch {
                                 val cRes = withContext(Dispatchers.IO) {
                                     try {
-                                        val token = auth.getValidAccessToken() ?: throw IllegalStateException("Oturum geçersiz")
+                                        val token = auth.getValidAccessToken() ?: throw IllegalStateException(tr("Oturum geçersiz", "Session expired", "登录状态已失效"))
                                         Result.success(DriveApiClient.createFolder(token, name, currentFolder.id))
                                     } catch (e: Exception) {
                                         Result.failure(e)
@@ -1216,25 +1222,25 @@ class MainActivity : AppCompatActivity() {
                                 if (cRes.isSuccess) {
                                     pickDriveFolder(pathStack + cRes.getOrNull()!!, onChosen)
                                 } else {
-                                    Toast.makeText(this@MainActivity, cRes.exceptionOrNull()?.message ?: "Hata", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(this@MainActivity, cRes.exceptionOrNull()?.message ?: tr("Hata", "Error", "错误"), Toast.LENGTH_LONG).show()
                                 }
                             }
                         }
-                        .setNegativeButton("İptal", null)
+                        .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
                         .show()
                 }
-                .setNegativeButton("İptal", null)
+                .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
                 .show()
         }
     }
 
     private fun backupWhispersyncToDrive() {
         if (!ensureDriveWriteReady()) return
-        Toast.makeText(this, "Okuma konumları ve notlar Drive'a yedekleniyor…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("Okuma konumları ve notlar Drive'a yedekleniyor…", "Backing up reading positions and notes to Drive…", "正在将阅读进度和笔记备份到 Drive…"), Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
-                    val token = auth.getValidAccessToken() ?: throw IllegalStateException("Oturum geçersiz")
+                    val token = auth.getValidAccessToken() ?: throw IllegalStateException(tr("Oturum geçersiz", "Session expired", "登录状态已失效"))
                     val json = db.exportSyncSnapshotJson()
                     val tmp = File(cacheDir, DriveApiClient.SYNC_FILE_NAME)
                     tmp.writeText(json, Charsets.UTF_8)
@@ -1247,7 +1253,7 @@ class MainActivity : AppCompatActivity() {
             }
             Toast.makeText(
                 this@MainActivity,
-                if (res.isSuccess) "Whispersync yedeği Google Drive'a kaydedildi!" else (res.exceptionOrNull()?.message ?: "Hata"),
+                if (res.isSuccess) tr("Whispersync yedeği Google Drive'a kaydedildi!", "Whispersync backup saved to Google Drive!", "Whispersync 备份已保存到 Google Drive！") else (res.exceptionOrNull()?.message ?: tr("Hata", "Error", "错误")),
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -1255,17 +1261,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun restoreWhispersyncFromDrive() {
         if (!auth.isSignedIn()) {
-            Toast.makeText(this, "Önce Google Drive'a giriş yapın", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Önce Google Drive'a giriş yapın", "Sign in to Google Drive first", "请先登录 Google Drive"), Toast.LENGTH_LONG).show()
             startActivity(Intent(this, DriveActivity::class.java))
             return
         }
-        Toast.makeText(this, "Drive'daki son yedek aranıyor…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("Drive'daki son yedek aranıyor…", "Searching for latest Drive backup…", "正在查找 Drive 上的最新备份…"), Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
-                    val token = auth.getValidAccessToken() ?: throw IllegalStateException("Oturum geçersiz")
+                    val token = auth.getValidAccessToken() ?: throw IllegalStateException(tr("Oturum geçersiz", "Session expired", "登录状态已失效"))
                     val fileId = DriveApiClient.findLatestSyncBackupId(token)
-                        ?: throw IllegalStateException("Drive'da henüz yedek dosyası bulunamadı.")
+                        ?: throw IllegalStateException(tr("Drive'da henüz yedek dosyası bulunamadı.", "No backup file found on Drive yet.", "Drive 上尚未找到备份文件。"))
                     val json = DriveApiClient.downloadTextContent(token, fileId)
                     Result.success(db.importSyncSnapshotJson(json))
                 } catch (e: Exception) {
@@ -1274,7 +1280,7 @@ class MainActivity : AppCompatActivity() {
             }
             Toast.makeText(
                 this@MainActivity,
-                if (res.isSuccess) "${res.getOrNull()} kitabın okuma konumu ve notları geri yüklendi!" else (res.exceptionOrNull()?.message ?: "Hata"),
+                if (res.isSuccess) tr("${res.getOrNull()} kitabın okuma konumu ve notları geri yüklendi!", "Reading positions and notes restored for ${res.getOrNull()} books!", "已恢复 ${res.getOrNull()} 本图书的阅读进度和笔记！") else (res.exceptionOrNull()?.message ?: tr("Hata", "Error", "错误")),
                 Toast.LENGTH_LONG
             ).show()
             reloadBooks()
@@ -1284,16 +1290,16 @@ class MainActivity : AppCompatActivity() {
     private fun startExportAllHighlightsToDrive() {
         val hasAny = db.getAllBooks().any { db.getHighlights(it.id).isNotEmpty() }
         if (!hasAny) {
-            Toast.makeText(this, "Aktarılacak vurgu veya not bulunamadı", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Aktarılacak vurgu veya not bulunamadı", "No highlights or notes found to export", "未找到可导出的标注或笔记"), Toast.LENGTH_SHORT).show()
             return
         }
         if (!ensureDriveWriteReady()) return
-        pickDriveFolder(listOf(DriveFolder("root", "Drive Ana Klasör"))) { folder ->
-            Toast.makeText(this, "\"${folder.name}\" klasörüne yükleniyor…", Toast.LENGTH_SHORT).show()
+        pickDriveFolder(listOf(DriveFolder("root", tr("Drive Ana Klasör", "Drive Root Folder", "Drive 根目录")))) { folder ->
+            Toast.makeText(this, tr("\"${folder.name}\" klasörüne yükleniyor…", "Uploading to folder \"${folder.name}\"…", "正在上传到文件夹“${folder.name}”…"), Toast.LENGTH_SHORT).show()
             lifecycleScope.launch {
                 val res = withContext(Dispatchers.IO) {
                     try {
-                        val token = auth.getValidAccessToken() ?: throw IllegalStateException("Oturum geçersiz")
+                        val token = auth.getValidAccessToken() ?: throw IllegalStateException(tr("Oturum geçersiz", "Session expired", "登录状态已失效"))
                         val sb = StringBuilder()
                         var totalHl = 0
                         for (b in db.getAllBooks()) {
@@ -1306,14 +1312,14 @@ class MainActivity : AppCompatActivity() {
                         }
                         val fileName = "Tum Kitap Alintilari ve Notlar.md"
                         DriveApiClient.uploadMarkdownFile(token, folder.id, fileName, sb.toString())
-                        Result.success("$totalHl alıntı \"$fileName\" olarak Drive'a yüklendi!")
+                        Result.success(tr("$totalHl alıntı \"$fileName\" olarak Drive'a yüklendi!", "$totalHl highlights uploaded to Drive as \"$fileName\"!", "$totalHl 条标注已作为“$fileName”上传到 Drive！"))
                     } catch (e: Exception) {
                         Result.failure(e)
                     }
                 }
                 Toast.makeText(
                     this@MainActivity,
-                    res.getOrNull() ?: (res.exceptionOrNull()?.message ?: "Yükleme hatası"),
+                    res.getOrNull() ?: (res.exceptionOrNull()?.message ?: tr("Yükleme hatası", "Upload failed", "上传失败")),
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -1333,7 +1339,7 @@ class MainActivity : AppCompatActivity() {
                             sb.append(DriveApiClient.formatMyClippingsTxt(b.title, b.author, hls))
                         }
                     }
-                    if (count == 0) throw IllegalStateException("Hiçbir kitapta vurgu veya not bulunamadı.")
+                    if (count == 0) throw IllegalStateException(tr("Hiçbir kitapta vurgu veya not bulunamadı.", "No highlights or notes found in any book.", "所有图书中都没有标注或笔记。"))
                     val savedPath = PublicStorageWriter.writeTextToDocuments(
                         context = this@MainActivity,
                         fileName = "My Clippings.txt",
@@ -1347,7 +1353,7 @@ class MainActivity : AppCompatActivity() {
             }
             Toast.makeText(
                 this@MainActivity,
-                res.getOrNull() ?: (res.exceptionOrNull()?.message ?: "Hata"),
+                res.getOrNull() ?: (res.exceptionOrNull()?.message ?: tr("Hata", "Error", "错误")),
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -1355,69 +1361,69 @@ class MainActivity : AppCompatActivity() {
 
     private fun showQuickArchiveDialog() {
         val options = arrayOf(
-            "Bitirilen Kitapları Kitaplıktan Kaldır",
-            "30 Gündür Açılmayan Kitapları Kaldır (Quick Archive)"
+            tr("Bitirilen Kitapları Kitaplıktan Kaldır", "Remove Finished Books from Library", "从书库移除已读完的图书"),
+            tr("30 Gündür Açılmayan Kitapları Kaldır (Quick Archive)", "Remove Books Not Opened in 30 Days (Quick Archive)", "移除 30 天未打开的图书（快速归档）")
         )
         AlertDialog.Builder(this)
-            .setTitle("Hızlı Arşiv / Kaldırma")
+            .setTitle(tr("Hızlı Arşiv / Kaldırma", "Quick Archive / Remove", "快速归档 / 移除"))
             .setItems(options) { _, which ->
                 val all = db.getAllBooks()
                 val cutoff = System.currentTimeMillis() - 30L * 24L * 3600L * 1000L
                 val targets = if (which == 0) all.filter { it.isFinished } else all.filter { maxOf(it.lastReadAt, it.addedAt) < cutoff }
                 targets.forEach { db.deleteBook(it.id) }
-                Toast.makeText(this, "${targets.size} kitap kitaplıktan kaldırıldı", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("${targets.size} kitap kitaplıktan kaldırıldı", "${targets.size} books removed from library", "已从书库移除 ${targets.size} 本图书"), Toast.LENGTH_SHORT).show()
                 refreshSettingsTabUi()
                 reloadBooks()
             }
-            .setNegativeButton("İptal", null)
+            .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
             .show()
     }
 
     private fun showPasscodeDialog() {
         val existing = ReaderSettings.getAppPin(this)
         val input = EditText(this).apply {
-            hint = "4 haneli PIN (kaldırmak için boş bırakın)"
+            hint = tr("4 haneli PIN (kaldırmak için boş bırakın)", "4-digit PIN (leave blank to remove)", "4 位 PIN 码（留空则关闭）")
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             setPadding(36, 24, 36, 24)
         }
         AlertDialog.Builder(this)
-            .setTitle(if (existing.isEmpty()) "PIN Şifresi Belirle" else "PIN Değiştir / Kaldır")
+            .setTitle(if (existing.isEmpty()) tr("PIN Şifresi Belirle", "Set PIN Code", "设置 PIN 码") else tr("PIN Değiştir / Kaldır", "Change / Remove PIN", "修改 / 关闭 PIN 码"))
             .setView(input)
-            .setPositiveButton("Kaydet") { _, _ ->
+            .setPositiveButton(tr("Kaydet", "Save", "保存")) { _, _ ->
                 val pin = input.text.toString().trim()
                 if (pin.isEmpty()) {
                     ReaderSettings.setAppPin(this, "")
-                    Toast.makeText(this, "PIN şifresi kaldırıldı", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, tr("PIN şifresi kaldırıldı", "PIN removed", "PIN 码已关闭"), Toast.LENGTH_SHORT).show()
                 } else if (pin.length < 4) {
-                    Toast.makeText(this, "En az 4 rakam girin", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, tr("En az 4 rakam girin", "Enter at least 4 digits", "请至少输入 4 位数字"), Toast.LENGTH_SHORT).show()
                 } else {
                     ReaderSettings.setAppPin(this, pin)
                     pinUnlocked = true
-                    Toast.makeText(this, "PIN şifresi etkinleştirildi", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, tr("PIN şifresi etkinleştirildi", "PIN enabled", "PIN 码已启用"), Toast.LENGTH_SHORT).show()
                 }
                 refreshSettingsTabUi()
             }
-            .setNegativeButton("İptal", null)
+            .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
             .show()
     }
 
     private fun showPersonalInfoDialog() {
         val input = EditText(this).apply {
             setText(ReaderSettings.getOwnerInfo(this@MainActivity))
-            hint = "Ad Soyad (ör. Enes'in Kindle'ı) / İletişim"
+            hint = tr("Ad Soyad (ör. Enes'in Kindle'ı) / İletişim", "Name / Contact (e.g. My Kindle)", "姓名 / 联系方式（例如：我的 Kindle）")
             minLines = 2
             setPadding(36, 24, 36, 24)
         }
         AlertDialog.Builder(this)
-            .setTitle("Kişisel İletişim Bilgisi")
-            .setMessage("Hızlı ayarlar menüsünde ve ana ekran altında görünecek cihaz adı / iletişim notu:")
+            .setTitle(tr("Kişisel İletişim Bilgisi", "Personal Info", "个人信息"))
+            .setMessage(tr("Hızlı ayarlar menüsünde ve ana ekran altında görünecek cihaz adı / iletişim notu:", "Device name / contact note shown in quick settings and below the home screen:", "显示在快捷设置和主屏幕下方的设备名称 / 联系信息："))
             .setView(input)
-            .setPositiveButton("Kaydet") { _, _ ->
+            .setPositiveButton(tr("Kaydet", "Save", "保存")) { _, _ ->
                 ReaderSettings.setOwnerInfo(this, input.text.toString())
                 refreshOwnerBanner()
                 refreshSettingsTabUi()
             }
-            .setNegativeButton("İptal", null)
+            .setNegativeButton(tr("İptal", "Cancel", "取消"), null)
             .show()
     }
 
@@ -1490,7 +1496,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showCreateCollectionDialog(onCreated: (() -> Unit)? = null) {
         val input = EditText(this).apply {
-            hint = "Koleksiyon adı (ör. Klasikler, Felsefe, İş)"
+            hint = tr("Koleksiyon adı (ör. Klasikler, Felsefe, İş)", "Collection name (e.g. Classics, Philosophy)", "合集名称（例如：经典、哲学）")
             setPadding(36, 24, 36, 24)
         }
         AlertDialog.Builder(this)
@@ -1500,7 +1506,7 @@ class MainActivity : AppCompatActivity() {
                 val name = input.text.toString().trim()
                 if (name.isNotEmpty()) {
                     db.createCollection(name)
-                    Toast.makeText(this, "\"$name\" oluşturuldu", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, tr("\"$name\" oluşturuldu", "\"$name\" created", "“$name”已创建"), Toast.LENGTH_SHORT).show()
                     onCreated?.invoke()
                 }
             }
@@ -1618,7 +1624,7 @@ class MainActivity : AppCompatActivity() {
         binding.heroProgressText.text = if (heroBook.isFinished) {
             tr("Okundu", "Read")
         } else {
-            tr("%$pct okundu", "$pct% read")
+            tr("%$pct okundu", "$pct% read", "已读 $pct%")
         }
 
         val coverBmp = heroBook.coverPath?.let { BitmapFactory.decodeFile(it) }
@@ -1709,14 +1715,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun scanDeviceFolders() {
-        Toast.makeText(this, "Klasörler taranıyor…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("Klasörler taranıyor…", "Scanning folders…", "正在扫描文件夹…"), Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val count = withContext(Dispatchers.IO) {
                 BookImporter.scanDeviceFolders(this@MainActivity, db)
             }
             Toast.makeText(
                 this@MainActivity,
-                if (count > 0) "$count yeni kitap eklendi" else "Yeni kitap bulunamadı",
+                if (count > 0) tr("$count yeni kitap eklendi", "$count new books added", "已添加 $count 本新图书") else tr("Yeni kitap bulunamadı", "No new books found", "未发现新图书"),
                 Toast.LENGTH_SHORT
             ).show()
             reloadBooks()
@@ -1802,7 +1808,7 @@ class MainActivity : AppCompatActivity() {
             append(tr("Yazar: ", "Author: ")).append(book.author).append("\n")
             append("Format: ").append(book.format.label).append(" ($sizeStr)\n")
             append(tr("Okuma İlerlemesi: %", "Reading Progress: ")).append(book.progress.toInt())
-                .append(if (LocaleHelper.isEnglish(this@MainActivity)) "%\n" else "\n")
+                .append(if (!LocaleHelper.isTurkish(this@MainActivity)) "%\n" else "\n")
             append(tr("Vurgu & Not Sayısı: ", "Highlights & Notes: ")).append(hlCount).append("\n")
             append(tr("Yer İmleri: ", "Bookmarks: ")).append(bmCount)
         }

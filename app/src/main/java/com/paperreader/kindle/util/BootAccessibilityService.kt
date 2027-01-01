@@ -67,7 +67,7 @@ class BootAccessibilityService : AccessibilityService() {
                 quietAccessibilityEvents()
                 Toast.makeText(
                     this,
-                    "✓ E-Kitap Okuyucu Açılış Servisi etkin! Cihaz her açıldığında otomatik başlayacak.",
+                    LocaleHelper.t(this, "✓ E-Kitap Okuyucu Açılış Servisi etkin! Cihaz her açıldığında otomatik başlayacak.", "✓ E-Book Reader Boot Service is active! It will launch automatically on every power-on.", "✓ 开机服务已启用！设备每次开机都将自动启动阅读器。"),
                     Toast.LENGTH_LONG
                 ).show()
                 return

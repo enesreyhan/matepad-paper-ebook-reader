@@ -37,6 +37,9 @@ class DriveActivity : AppCompatActivity() {
         super.attachBaseContext(LocaleHelper.wrapContext(newBase))
     }
 
+    private fun tr(trText: String, enText: String, zhText: String? = null): String =
+        LocaleHelper.t(this, trText, enText, zhText)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityDriveBinding.inflate(layoutInflater)
@@ -65,15 +68,15 @@ class DriveActivity : AppCompatActivity() {
             auth.clientId = binding.editClientId.text.toString()
             auth.clientSecret = binding.editClientSecret.text.toString()
             if (auth.clientId.isBlank()) {
-                Toast.makeText(this, "Lütfen OAuth Client ID girin", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("Lütfen OAuth Client ID girin", "Please enter an OAuth Client ID", "请输入 OAuth Client ID"), Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             if (!auth.clientId.endsWith(".apps.googleusercontent.com")) {
-                binding.txtAuthStatus.text = "Client ID '.apps.googleusercontent.com' ile bitmelidir (Client Secret ile karıştırmadığınızdan emin olun)."
+                binding.txtAuthStatus.text = tr("Client ID '.apps.googleusercontent.com' ile bitmelidir (Client Secret ile karıştırmadığınızdan emin olun).", "Client ID must end with '.apps.googleusercontent.com' (make sure you did not paste the Client Secret).", "Client ID 必须以“.apps.googleusercontent.com”结尾（请确认没有误填 Client Secret）。")
                 return@setOnClickListener
             }
             binding.btnDriveSignIn.isEnabled = false
-            binding.txtAuthStatus.text = "Tarayıcı açılıyor, Google hesabınızla onaylayın…"
+            binding.txtAuthStatus.text = tr("Tarayıcı açılıyor, Google hesabınızla onaylayın…", "Opening browser, please approve with your Google account…", "正在打开浏览器，请使用您的 Google 账号确认…")
             lifecycleScope.launch(Dispatchers.IO) {
                 val res = auth.signInWithLoopback { intent ->
                     runOnUiThread { startActivity(intent) }
@@ -82,10 +85,10 @@ class DriveActivity : AppCompatActivity() {
                     binding.btnDriveSignIn.isEnabled = true
                     if (res.isSuccess) {
                         binding.txtAuthStatus.text = ""
-                        Toast.makeText(this@DriveActivity, "Google Drive bağlandı", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@DriveActivity, tr("Google Drive bağlandı", "Google Drive connected", "Google Drive 已连接"), Toast.LENGTH_SHORT).show()
                         refreshAuthUi()
                     } else {
-                        binding.txtAuthStatus.text = res.exceptionOrNull()?.message ?: "Giriş başarısız"
+                        binding.txtAuthStatus.text = res.exceptionOrNull()?.message ?: tr("Giriş başarısız", "Sign-in failed", "登录失败")
                     }
                 }
             }
@@ -111,11 +114,11 @@ class DriveActivity : AppCompatActivity() {
         binding.btnDownloadLink.setOnClickListener {
             val link = binding.editDirectLink.text.toString().trim()
             if (link.isEmpty()) {
-                Toast.makeText(this, "Link veya dosya ID girin", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr("Link veya dosya ID girin", "Enter a link or file ID", "请输入链接或文件 ID"), Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             binding.btnDownloadLink.isEnabled = false
-            binding.btnDownloadLink.text = "İndiriliyor…"
+            binding.btnDownloadLink.text = tr("İndiriliyor…", "Downloading…", "正在下载…")
             lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
                     try {
@@ -129,12 +132,12 @@ class DriveActivity : AppCompatActivity() {
                     }
                 }
                 binding.btnDownloadLink.isEnabled = true
-                binding.btnDownloadLink.text = "Linkten İndir"
+                binding.btnDownloadLink.text = tr("Linkten İndir", "Download Link", "链接下载")
                 if (result.isSuccess) {
                     binding.editDirectLink.setText("")
-                    Toast.makeText(this@DriveActivity, "\"${result.getOrNull()}\" kitaplığa eklendi", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@DriveActivity, tr("\"${result.getOrNull()}\" kitaplığa eklendi", "\"${result.getOrNull()}\" added to library", "《${result.getOrNull()}》已加入书库"), Toast.LENGTH_LONG).show()
                 } else {
-                    Toast.makeText(this@DriveActivity, result.exceptionOrNull()?.message ?: "İndirilemedi", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@DriveActivity, result.exceptionOrNull()?.message ?: tr("İndirilemedi", "Download failed", "下载失败"), Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -152,13 +155,13 @@ class DriveActivity : AppCompatActivity() {
 
     private fun loadDriveFiles(query: String? = null) {
         binding.txtDriveStatus.visibility = View.VISIBLE
-        binding.txtDriveStatus.text = "Google Drive taranıyor…"
+        binding.txtDriveStatus.text = tr("Google Drive taranıyor…", "Scanning Google Drive…", "正在扫描 Google Drive…")
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
                     val token = auth.getValidAccessToken()
                         ?: return@withContext Result.failure<List<DriveFileItem>>(
-                            IllegalStateException("Oturum süresi doldu, lütfen tekrar giriş yapın.")
+                            IllegalStateException(tr("Oturum süresi doldu, lütfen tekrar giriş yapın.", "Session expired. Please sign in again.", "登录已过期，请重新登录。"))
                         )
                     Result.success(DriveApiClient.listEbooks(token, query))
                 } catch (e: Exception) {
@@ -169,23 +172,23 @@ class DriveActivity : AppCompatActivity() {
                 val files = res.getOrNull().orEmpty()
                 adapter.submitList(files)
                 binding.txtDriveStatus.text = if (files.isEmpty()) {
-                    "Eşleşen EPUB / PDF / TXT dosyası bulunamadı."
+                    tr("Eşleşen EPUB / PDF / TXT dosyası bulunamadı.", "No matching EPUB / PDF / TXT files found.", "未找到匹配的 EPUB / PDF / TXT 文件。")
                 } else {
-                    "${files.size} e-kitap bulundu."
+                    tr("${files.size} e-kitap bulundu.", "${files.size} e-books found.", "找到 ${files.size} 本电子书。")
                 }
             } else {
-                binding.txtDriveStatus.text = res.exceptionOrNull()?.message ?: "Liste alınamadı"
+                binding.txtDriveStatus.text = res.exceptionOrNull()?.message ?: tr("Liste alınamadı", "Could not load list", "无法加载列表")
             }
         }
     }
 
     private fun downloadDriveFile(item: DriveFileItem) {
-        Toast.makeText(this, "\"${item.name}\" indiriliyor…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("\"${item.name}\" indiriliyor…", "Downloading \"${item.name}\"…", "正在下载“${item.name}”…"), Toast.LENGTH_SHORT).show()
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
                 try {
                     val token = auth.getValidAccessToken()
-                        ?: throw IllegalStateException("Oturum geçersiz, tekrar giriş yapın.")
+                        ?: throw IllegalStateException(tr("Oturum geçersiz, tekrar giriş yapın.", "Session expired. Please sign in again.", "登录状态已失效，请重新登录。"))
                     val booksDir = File(filesDir, "books").apply { mkdirs() }
                     var dest = File(booksDir, item.name)
                     var idx = 1
@@ -209,9 +212,9 @@ class DriveActivity : AppCompatActivity() {
                 }
             }
             if (res.isSuccess) {
-                Toast.makeText(this@DriveActivity, "\"${res.getOrNull()}\" kitaplığa eklendi", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@DriveActivity, tr("\"${res.getOrNull()}\" kitaplığa eklendi", "\"${res.getOrNull()}\" added to library", "《${res.getOrNull()}》已加入书库"), Toast.LENGTH_LONG).show()
             } else {
-                Toast.makeText(this@DriveActivity, res.exceptionOrNull()?.message ?: "İndirme hatası", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@DriveActivity, res.exceptionOrNull()?.message ?: tr("İndirme hatası", "Download error", "下载出错"), Toast.LENGTH_LONG).show()
             }
         }
     }
